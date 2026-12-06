@@ -1740,20 +1740,23 @@ describe('Offline Recovery Verifier (recoveryVerifier.js)', () => {
   });
 
   it('Case 68: fails closed when committed Response references attachment key absent from inventory', async () => {
-    createSyntheticRecoverySet({}, {
-      responses: [
-        {
-          _id: 'resp-001',
-          commitStatus: 'committed',
-          answers: [
-            {
-              fieldId: 'f1',
-              value: { key: 'forms/123/response_1/missing-file.pdf' }
-            }
-          ]
-        }
-      ]
-    });
+    createSyntheticRecoverySet(
+      {},
+      {
+        responses: [
+          {
+            _id: 'resp-001',
+            commitStatus: 'committed',
+            answers: [
+              {
+                fieldId: 'f1',
+                value: { key: 'forms/123/response_1/missing-file.pdf' }
+              }
+            ]
+          }
+        ]
+      }
+    );
 
     const result = await verifyRecoverySet(tempRoot);
     expect(result.decision).toBe(DECISION_OUTCOMES.FAIL);
@@ -1797,20 +1800,23 @@ describe('Offline Recovery Verifier (recoveryVerifier.js)', () => {
   });
 
   it('Case 70: passes when committed Response references attachment key present in both inventory and committed StorageJournal', async () => {
-    createSyntheticRecoverySet({}, {
-      responses: [
-        {
-          _id: 'resp-003',
-          commitStatus: 'committed',
-          answers: [
-            {
-              fieldId: 'f1',
-              value: { key: 'forms/123/response_1/doc.pdf' }
-            }
-          ]
-        }
-      ]
-    });
+    createSyntheticRecoverySet(
+      {},
+      {
+        responses: [
+          {
+            _id: 'resp-003',
+            commitStatus: 'committed',
+            answers: [
+              {
+                fieldId: 'f1',
+                value: { key: 'forms/123/response_1/doc.pdf' }
+              }
+            ]
+          }
+        ]
+      }
+    );
 
     const result = await verifyRecoverySet(tempRoot);
     expect(result.decision).toBe(DECISION_OUTCOMES.PASS);

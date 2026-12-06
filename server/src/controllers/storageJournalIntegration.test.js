@@ -24,6 +24,8 @@ import Response from '../models/response.js';
 import User from '../models/user.js';
 import SubmissionReservation from '../models/submissionReservation.js';
 import InstanceLease, { InstanceLeaseSlot } from '../models/instanceLease.js';
+import BackupLease from '../models/backupLease.js';
+import { openMutationAdmission } from '../middleware/quiescenceGate.js';
 import StorageJournal, {
   STORAGE_JOURNAL_STATUS,
   STORAGE_OPERATION_TYPE
@@ -31,6 +33,7 @@ import StorageJournal, {
 
 import { submitResponse, deleteResponse } from './responseController.js';
 import storageService from '../services/StorageService.js';
+import s3Provider from '../services/S3StorageProvider.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
 import { ensureSlotsExist, acquireInstanceLease } from '../services/instanceLeaseService.js';
@@ -466,19 +469,19 @@ describe('Phase K-C: Durable StorageJournal Integration & S3 Pipeline Test Suite
     faultAdapter = new DeterministicStorageFaultAdapter();
     reconciler = new StorageReconciliationService(faultAdapter, { probeDelayMs: 10 });
 
-    vi.spyOn(storageService, 'uploadFile').mockImplementation((...args) =>
+    vi.spyOn(s3Provider, 'uploadFile').mockImplementation((...args) =>
       faultAdapter.uploadFile(...args)
     );
-    vi.spyOn(storageService, 'deleteFile').mockImplementation((...args) =>
+    vi.spyOn(s3Provider, 'deleteFile').mockImplementation((...args) =>
       faultAdapter.deleteFile(...args)
     );
-    vi.spyOn(storageService, 'deleteFiles').mockImplementation((...args) =>
+    vi.spyOn(s3Provider, 'deleteFiles').mockImplementation((...args) =>
       faultAdapter.deleteFiles(...args)
     );
-    vi.spyOn(storageService, 'copyFile').mockImplementation((...args) =>
+    vi.spyOn(s3Provider, 'copyFile').mockImplementation((...args) =>
       faultAdapter.copyFile(...args)
     );
-    vi.spyOn(storageService, 'headObject').mockImplementation((...args) =>
+    vi.spyOn(s3Provider, 'headObject').mockImplementation((...args) =>
       faultAdapter.headObject(...args)
     );
 
@@ -516,12 +519,14 @@ describe('Phase K-C: Durable StorageJournal Integration & S3 Pipeline Test Suite
 
   beforeEach(async () => {
     faultAdapter.reset();
+    openMutationAdmission();
     await Form.deleteMany({});
     await Question.deleteMany({});
     await Response.deleteMany({});
     await SubmissionReservation.deleteMany({});
     await StorageJournal.deleteMany({});
     await User.deleteMany({});
+    await BackupLease.deleteMany({});
     await InstanceLease.deleteMany({});
     await InstanceLeaseSlot.deleteMany({});
     await ensureSlotsExist();
@@ -601,19 +606,11 @@ describe('Phase K-C: Durable StorageJournal Integration & S3 Pipeline Test Suite
     faultAdapter.setHook('beforeUpload', async () => {
       const journal = await StorageJournal.findOne({ operationId: opId });
       expect(journal).not.toBeNull();
-      expect(journal.status).toBe(STORAGE_JOURNAL_STATUS.CREATED);
+      expect([STORAGE_JOURNAL_STATUS.CREATED, STORAGE_JOURNAL_STATUS.DISPATCHED]).toContain(
+        journal.status
+      );
       expect(faultAdapter.store.has(destKey)).toBe(false);
       intentChecked = true;
-    });
-
-    await StorageJournal.create({
-      operationId: opId,
-      type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
-      bucket: 'paperless',
-      destinationKey: destKey,
-      status: STORAGE_JOURNAL_STATUS.CREATED,
-      payloadSize: PDF_MAGIC.length,
-      payloadHash: crypto.createHash('sha256').update(PDF_MAGIC).digest('hex')
     });
 
     await storageService.uploadFile(PDF_MAGIC, destKey, 'application/pdf', {

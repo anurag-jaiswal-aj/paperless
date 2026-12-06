@@ -14,7 +14,7 @@ const CustomSelect = ({
   const [isOpen, setIsOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [menuStyle, setMenuStyle] = useState({});
-  
+
   const containerRef = useRef(null);
   const listboxRef = useRef(null);
   const triggerRef = useRef(null);
@@ -31,15 +31,15 @@ const CustomSelect = ({
     const rect = triggerRef.current.getBoundingClientRect();
     const gap = 4;
     const viewportHeight = window.innerHeight;
-    
+
     const availableBelow = viewportHeight - rect.bottom;
     const availableAbove = rect.top;
-    
+
     const desiredMaxHeight = 240;
-    
+
     const maxMenuWidth = 320;
     const maxAvailableWidth = window.innerWidth - rect.left - 8;
-    
+
     let style = {
       left: `${rect.left}px`,
       minWidth: `${rect.width}px`,
@@ -68,8 +68,6 @@ const CustomSelect = ({
   };
 
   const selectOption = (opt) => {
-    console.log('[CustomSelect DEBUG] selectOption called with:', opt);
-    console.log('[CustomSelect DEBUG] current value is:', value);
     onChange(opt.value);
     closeMenu();
   };
@@ -78,7 +76,7 @@ const CustomSelect = ({
     const handleClickOutside = (e) => {
       const clickedInContainer = containerRef.current && containerRef.current.contains(e.target);
       const clickedInListbox = listboxRef.current && listboxRef.current.contains(e.target);
-      
+
       if (!clickedInContainer && !clickedInListbox) {
         closeMenu();
       }
@@ -195,7 +193,9 @@ const CustomSelect = ({
             } ${isSelected ? 'font-medium bg-gray-50 dark:bg-[#222222]' : ''} text-gray-900 dark:text-[#F5F5F5]`}
           >
             <span className="whitespace-nowrap overflow-visible text-clip pr-4">{opt.label}</span>
-            {isSelected && <FiCheck className="w-4 h-4 text-gray-900 dark:text-[#F5F5F5] shrink-0" />}
+            {isSelected && (
+              <FiCheck className="w-4 h-4 text-gray-900 dark:text-[#F5F5F5] shrink-0" />
+            )}
           </li>
         );
       })}
@@ -229,7 +229,9 @@ const CustomSelect = ({
         <FiChevronDown className="w-4 h-4 opacity-50 shrink-0 text-gray-900 dark:text-[#F5F5F5]" />
       </div>
 
-      {typeof document !== 'undefined' && menuContent ? createPortal(menuContent, document.body) : null}
+      {typeof document !== 'undefined' && menuContent
+        ? createPortal(menuContent, document.body)
+        : null}
     </div>
   );
 };

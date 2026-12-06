@@ -61,9 +61,7 @@ export const COMMON_PASSWORDS = [
   'correcthorsebatterystaple'
 ];
 
-export const COMMON_PASSWORDS_SET = new Set(
-  COMMON_PASSWORDS.map((p) => p.toLowerCase())
-);
+export const COMMON_PASSWORDS_SET = new Set(COMMON_PASSWORDS.map((p) => p.toLowerCase()));
 
 /**
  * Checks if a candidate password matches the common password blocklist.

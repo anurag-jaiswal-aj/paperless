@@ -61,7 +61,10 @@ describe('Suite 7: Background Worker Safety (workerSafety)', () => {
     });
 
     await instanceLeaseService.ensureInstanceSingletonExists();
-    await instanceLeaseService.acquireInstanceLease({ instanceId: 'inst-suite-7', skipHeartbeat: true });
+    await instanceLeaseService.acquireInstanceLease({
+      instanceId: 'inst-suite-7',
+      skipHeartbeat: true
+    });
 
     prefixSweepService = new PrefixSweepService({
       s3Provider: { deleteFile: vi.fn().mockResolvedValue(true) },

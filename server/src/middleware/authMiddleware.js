@@ -51,8 +51,8 @@ export const protect = async (req, res, next) => {
           message: 'Not authorized, invalid session identifier'
         });
       }
-      const isSessionActive = req.user.refreshTokens?.some((entry) =>
-        typeof entry === 'string' && entry.startsWith(decoded.sessionId + ':')
+      const isSessionActive = req.user.refreshTokens?.some(
+        (entry) => typeof entry === 'string' && entry.startsWith(decoded.sessionId + ':')
       );
       if (!isSessionActive) {
         return res.status(401).json({
@@ -64,10 +64,15 @@ export const protect = async (req, res, next) => {
       // Legacy access token without sessionId:
       // 1. If refreshToken cookie is present, perform exact session-specific verification
       if (req.cookies?.refreshToken) {
-        const refreshHash = crypto.createHash('sha256').update(req.cookies.refreshToken).digest('hex');
+        const refreshHash = crypto
+          .createHash('sha256')
+          .update(req.cookies.refreshToken)
+          .digest('hex');
         const legacyFamilyPrefix = 'legacy-' + refreshHash;
-        const isSessionActive = req.user.refreshTokens?.some((entry) =>
-          entry === refreshHash || (typeof entry === 'string' && entry.startsWith(legacyFamilyPrefix + ':'))
+        const isSessionActive = req.user.refreshTokens?.some(
+          (entry) =>
+            entry === refreshHash ||
+            (typeof entry === 'string' && entry.startsWith(legacyFamilyPrefix + ':'))
         );
         if (!isSessionActive) {
           return res.status(401).json({
@@ -117,16 +122,21 @@ export const optionalAuth = async (req, res, next) => {
           const isSessionActive =
             typeof decoded.sessionId === 'string' &&
             decoded.sessionId.trim() !== '' &&
-            user?.refreshTokens?.some((entry) =>
-              typeof entry === 'string' && entry.startsWith(decoded.sessionId + ':')
+            user?.refreshTokens?.some(
+              (entry) => typeof entry === 'string' && entry.startsWith(decoded.sessionId + ':')
             );
           req.user = isSessionActive ? user : null;
         } else if (user) {
           if (req.cookies?.refreshToken) {
-            const refreshHash = crypto.createHash('sha256').update(req.cookies.refreshToken).digest('hex');
+            const refreshHash = crypto
+              .createHash('sha256')
+              .update(req.cookies.refreshToken)
+              .digest('hex');
             const legacyFamilyPrefix = 'legacy-' + refreshHash;
-            const isSessionActive = user.refreshTokens?.some((entry) =>
-              entry === refreshHash || (typeof entry === 'string' && entry.startsWith(legacyFamilyPrefix + ':'))
+            const isSessionActive = user.refreshTokens?.some(
+              (entry) =>
+                entry === refreshHash ||
+                (typeof entry === 'string' && entry.startsWith(legacyFamilyPrefix + ':'))
             );
             req.user = isSessionActive ? user : null;
           } else if (user.lastLogoutAt && decoded.iat) {

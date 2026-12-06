@@ -10,6 +10,11 @@ const formSchema = new mongoose.Schema({
     ref: 'User',
     required: true
   },
+  workspaceId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Workspace',
+    default: null
+  },
   title: {
     type: String,
     required: [true, 'Form title is required'],
@@ -90,6 +95,67 @@ const formSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  settings: {
+    confirmationTitle: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'Confirmation title cannot exceed 200 characters'],
+      default: 'Response Submitted!'
+    },
+    confirmationMessage: {
+      type: String,
+      trim: true,
+      maxlength: [1000, 'Confirmation message cannot exceed 1000 characters'],
+      default: 'Thank you for completing this form. Your response has been recorded.'
+    },
+    maxResponses: {
+      type: Number,
+      default: null,
+      min: [1, 'maxResponses must be at least 1']
+    },
+    opensAt: {
+      type: Date,
+      default: null
+    },
+    closesAt: {
+      type: Date,
+      default: null
+    },
+    closedMessage: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Closed message cannot exceed 500 characters'],
+      default: 'This form is no longer accepting responses.'
+    },
+    notifyOnSubmission: {
+      type: Boolean,
+      default: true
+    }
+  },
+  theme: {
+    accentColor: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    backgroundColor: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    headerText: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'Header text cannot exceed 200 characters'],
+      default: ''
+    },
+    logoUrl: {
+      type: String,
+      trim: true,
+      maxlength: [2048, 'Logo URL cannot exceed 2048 characters'],
+      default: ''
+    }
+  },
   createdAt: {
     type: Date,
     default: Date.now
@@ -108,6 +174,7 @@ formSchema.pre('save', function (next) {
 
 // Index for owner queries and deterministic pagination
 formSchema.index({ ownerId: 1, createdAt: -1, _id: -1 });
+formSchema.index({ workspaceId: 1, createdAt: -1, _id: -1 });
 
 // Compound index for deletion recovery, lease expiration, and startup sweep
 formSchema.index({ status: 1, 'deletionProgress.leaseExpiresAt': 1 });

@@ -1,0 +1,5 @@
+# M23.1 Agent Findings
+
+- **Agent A (PublicForm Coverage):** Audited `PublicForm.jsx` and `PublicForm.test.jsx` against all 8 M23 acceptance criteria. Confirmed 6/8 are already covered; identified 2 genuine missing tests: radio keyboard & selection behavior, and rating keyboard activation (`aria-pressed` + submitted value).
+- **Agent B (Quiescence Timing Investigation):** Traced `quiescenceService.test.js:255` to `heartbeat()` (`quiescenceService.js:749-758`), where `now` is captured before `await BackupLease.findById(...)` and `getMonotonicRemainingMs()` is called after, causing `monotonicCeilingMs` to clamp `hb.expiresAt` slightly below `hardDeadline` when DB round-trip/offset >= 11ms.
+- **Agent C (Quiescence Contract Audit):** Confirmed `RECOVERY_REQUIRED` fail-closed guards and multi-clock watchdog clamping must remain untouched; recommended asserting `toBeLessThanOrEqual(acq.monotonicWatchdogDeadline.getTime())` and `toBeGreaterThan(acq.expiresAt.getTime())` instead of exact `toBe(...)`.

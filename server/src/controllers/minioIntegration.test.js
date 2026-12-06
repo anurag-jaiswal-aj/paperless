@@ -43,7 +43,13 @@ describe('Phase 2D.1K.9 (Phase K-F): Live MinIO Integration & Remote Storage Fai
     restoreEnv = envSetup.restoreEnv;
 
     // 3. Start MongoDB Replica Set and initialize collections
-    replSet = await startReplSet([StorageJournal, BackupLease, AppWorker, SubmissionReservation, Response]);
+    replSet = await startReplSet([
+      StorageJournal,
+      BackupLease,
+      AppWorker,
+      SubmissionReservation,
+      Response
+    ]);
 
     // 4. Create isolated S3 test client and S3StorageProvider
     s3Client = createTestS3Client(MINIO_TEST_CONFIG);
@@ -210,7 +216,9 @@ describe('Phase 2D.1K.9 (Phase K-F): Live MinIO Integration & Remote Storage Fai
 
       // 2. Verify listMultipartUploads finds the open upload
       const listBefore = await testProvider.listMultipartUploads();
-      const matching = listBefore.uploads.find((u) => u.key === targetKey && u.uploadId === uploadId);
+      const matching = listBefore.uploads.find(
+        (u) => u.key === targetKey && u.uploadId === uploadId
+      );
       expect(matching).toBeDefined();
 
       // 3. Abort the multipart upload
@@ -291,7 +299,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Live MinIO Integration & Remote Storage Fai
       const destinationKey = `ambig-del/file-${crypto.randomUUID()}.txt`;
 
       // Object was created in MinIO
-      await testProvider.uploadFile(Buffer.from('Content to be ambiguously deleted'), destinationKey, 'text/plain');
+      await testProvider.uploadFile(
+        Buffer.from('Content to be ambiguously deleted'),
+        destinationKey,
+        'text/plain'
+      );
 
       // StorageJournal records an AMBIGUOUS delete operation whose quarantine has expired
       const expiredQuarantine = new Date(Date.now() - 1000);

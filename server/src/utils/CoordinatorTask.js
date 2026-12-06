@@ -178,7 +178,9 @@ export class CoordinatorTask {
    */
   transitionToActiveFromLookup() {
     if (this.#state !== TaskState.ADMITTED_LOOKUP) {
-      throw new Error(`Illegal state transition: cannot transition to ACTIVE_COMPUTE from ${this.#state}`);
+      throw new Error(
+        `Illegal state transition: cannot transition to ACTIVE_COMPUTE from ${this.#state}`
+      );
     }
     this.#state = TaskState.ACTIVE_COMPUTE;
     return this;
@@ -189,7 +191,9 @@ export class CoordinatorTask {
    */
   transitionToActiveFromQueue() {
     if (this.#state !== TaskState.QUEUED) {
-      throw new Error(`Illegal state transition: cannot transition to ACTIVE_COMPUTE from ${this.#state}`);
+      throw new Error(
+        `Illegal state transition: cannot transition to ACTIVE_COMPUTE from ${this.#state}`
+      );
     }
     this.#state = TaskState.ACTIVE_COMPUTE;
     return this;
@@ -200,7 +204,9 @@ export class CoordinatorTask {
    */
   transitionToDbWrite() {
     if (this.#state !== TaskState.ACTIVE_COMPUTE) {
-      throw new Error(`Illegal state transition: cannot transition to DB_WRITE from ${this.#state}`);
+      throw new Error(
+        `Illegal state transition: cannot transition to DB_WRITE from ${this.#state}`
+      );
     }
     this.#state = TaskState.DB_WRITE;
     return this;
@@ -214,7 +220,8 @@ export class CoordinatorTask {
     if (this.#state === TaskState.TERMINAL) {
       throw new Error('Illegal state transition: task is already in TERMINAL state');
     }
-    this.#terminalReason = typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : 'TERMINATED';
+    this.#terminalReason =
+      typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : 'TERMINATED';
     this.#settledAt = Date.now();
     this.#state = TaskState.TERMINAL;
     return this;

@@ -1,0 +1,5 @@
+# M25 Agent Findings
+
+- **Agent A (`Dashboard.jsx` & `FormBuilder.jsx`):** Identified missing `creatingForm` / `addingQuestion` guards, missing `role="dialog"`/`aria-modal="true"`/`aria-labelledby`/Escape/backdrop/focus-management on Create Form and AI modals, `showConsultantModal` not closing on error, unlabeled inputs/icon-only delete buttons in `FormBuilder.jsx`, and `Dashboard.jsx` header missing `flex-wrap gap-4`.
+- **Agent B (`Responses.jsx`):** Identified missing `exporting` state + ref guard in `handleExport`, leaked `URL.createObjectURL` without `URL.revokeObjectURL` or unmount cleanup, and non-wrapping header on narrow viewports.
+- **Agent C (`PublicForm.jsx`):** Identified missing `<span className="sr-only"> (required)</span>` on non-grouped required labels and missing `role="alert"` on the top-level error banner (recommending moving `role="alert"` from per-field `<p>` to the top-level banner to avoid N+1 duplicate announcements while preserving `aria-invalid` and `aria-describedby`).

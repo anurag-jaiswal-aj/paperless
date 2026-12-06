@@ -214,7 +214,8 @@ describe('Docker Network Connectivity & Runtime Isolation (Phase 4.4 Workstream 
           const backup = compose().services.backup;
           expect(backup.volumes).toBeDefined();
           expect(backup.volumes.length).toBe(1);
-          const volStr = typeof backup.volumes[0] === 'string' ? backup.volumes[0] : backup.volumes[0].target;
+          const volStr =
+            typeof backup.volumes[0] === 'string' ? backup.volumes[0] : backup.volumes[0].target;
           expect(volStr).toMatch(/backup_spool:\/backup\/spool/);
         });
 
@@ -268,7 +269,23 @@ describe('Docker Network Connectivity & Runtime Isolation (Phase 4.4 Workstream 
     });
 
     it('declares safe signal trapping in entrypoint and cmd', () => {
-      expect(dockerfileContent).toContain('trap \'exit 0\' TERM INT');
+      expect(dockerfileContent).toContain("trap 'exit 0' TERM INT");
+    });
+  });
+
+  describe('4b. Server Dockerfile Packaging Verification (server/Dockerfile)', () => {
+    const serverDockerfilePath = path.join(REPO_ROOT, 'server/Dockerfile');
+    const serverDockerfileContent = fs.readFileSync(serverDockerfilePath, 'utf8');
+
+    it('copies /app/migrations to ./migrations with node:node ownership in final runtime stage', () => {
+      const stages = serverDockerfileContent.split(/^FROM /m).slice(1);
+      const finalStage = stages[stages.length - 1];
+      expect(finalStage).toContain('COPY --from=builder --chown=node:node /app/src ./src');
+      expect(finalStage).toContain(
+        'COPY --from=builder --chown=node:node /app/migrations ./migrations'
+      );
+      expect(finalStage).toContain('COPY --from=builder --chown=node:node /app/scripts ./scripts');
+      expect(finalStage).toMatch(/^USER node/m);
     });
   });
 

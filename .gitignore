@@ -40,3 +40,6 @@ coverage/
 .cache/
 temp/
 tmp/
+
+# M34/M36 disposable staging environment
+.env.m34-staging

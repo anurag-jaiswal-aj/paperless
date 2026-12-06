@@ -19,6 +19,45 @@ import { assertStorageMutationAllowed } from './StorageService.js';
 import { trackStorageOperation } from '../middleware/quiescenceGate.js';
 import { logger } from '../utils/logger.js';
 
+export const RECONCILIATION_RETRY_POLICY = Object.freeze({
+  MAX_RECONCILIATION_PASSES: 10,
+  BASE_BACKOFF_MS: 5000,
+  MAX_BACKOFF_MS: 300000,
+  DELETE_VACUUM_RETENTION_MS: 7 * 24 * 60 * 60 * 1000
+});
+
+export function computeBackoffDelayMs(
+  attempt,
+  {
+    baseDelayMs = RECONCILIATION_RETRY_POLICY.BASE_BACKOFF_MS,
+    maxDelayMs = RECONCILIATION_RETRY_POLICY.MAX_BACKOFF_MS
+  } = {}
+) {
+  const safeBase =
+    Number.isFinite(baseDelayMs) && baseDelayMs > 0
+      ? baseDelayMs
+      : RECONCILIATION_RETRY_POLICY.BASE_BACKOFF_MS;
+  const safeMax =
+    Number.isFinite(maxDelayMs) && maxDelayMs > 0
+      ? maxDelayMs
+      : RECONCILIATION_RETRY_POLICY.MAX_BACKOFF_MS;
+  const safeAttempt = Number.isFinite(attempt) && attempt >= 1 ? Math.floor(attempt) : 1;
+  const exp = Math.min(safeAttempt - 1, 30);
+  return Math.min(safeBase * Math.pow(2, exp), safeMax);
+}
+
+const resolveNow = (options = {}) => {
+  if (typeof options.now === 'function') return new Date(options.now());
+  if (
+    options.now instanceof Date ||
+    typeof options.now === 'number' ||
+    typeof options.now === 'string'
+  ) {
+    return new Date(options.now);
+  }
+  return new Date();
+};
+
 export class StorageReconciliationService {
   constructor(options = {}) {
     this.storageAdapter = options.storageAdapter || s3Provider;
@@ -136,11 +175,57 @@ export class StorageReconciliationService {
       // Default fallback
       return { action: 'UNRECOGNIZED_TYPE', operationId };
     } catch (err) {
+      const now = resolveNow(effectiveOptions);
+      const maxPasses =
+        Number.isFinite(effectiveOptions.maxReconciliationPasses) &&
+        effectiveOptions.maxReconciliationPasses > 0
+          ? effectiveOptions.maxReconciliationPasses
+          : RECONCILIATION_RETRY_POLICY.MAX_RECONCILIATION_PASSES;
+      const passes = Number(claimed.reconciliationPasses || 1);
+
+      if (passes >= maxPasses) {
+        await StorageJournal.markDeadLetter(operationId, claimed.epoch, {
+          errorDetails: err.message,
+          lockedBy: effectiveWorkerId,
+          now
+        }).catch(() => {});
+        logger.error('storage_reconciliation.dead_lettered', {
+          operationId,
+          reconciliationPasses: passes,
+          error: err.message
+        });
+        return { action: 'DEAD_LETTERED', operationId, error: err.message };
+      }
+
+      const delayMs = computeBackoffDelayMs(passes, effectiveOptions);
+      const quarantinedUntil = new Date(now.getTime() + delayMs);
+      await StorageJournal.updateOne(
+        {
+          operationId,
+          status: STORAGE_JOURNAL_STATUS.RECONCILING,
+          epoch: claimed.epoch,
+          lockedBy: effectiveWorkerId
+        },
+        {
+          $set: {
+            status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
+            quarantinedUntil,
+            lockedUntil: null,
+            lockedBy: null,
+            errorDetails: err.message,
+            updatedAt: now
+          },
+          $inc: { epoch: 1 }
+        }
+      ).catch(() => {});
+
       logger.error('storage_reconciliation.record_failed', {
         operationId,
+        reconciliationPasses: passes,
+        quarantinedUntil: quarantinedUntil.toISOString(),
         error: err.message
       });
-      return { action: 'ERROR', operationId, error: err.message };
+      return { action: 'ERROR', operationId, error: err.message, quarantinedUntil };
     }
   }
 
@@ -424,16 +509,35 @@ export class StorageReconciliationService {
     }
 
     if (!deleteSucceeded) {
-      // Do NOT mark compensated if remote delete failed! Reset to AMBIGUOUS with quarantine
+      const now = resolveNow(options);
+      const maxPasses =
+        Number.isFinite(options.maxReconciliationPasses) && options.maxReconciliationPasses > 0
+          ? options.maxReconciliationPasses
+          : RECONCILIATION_RETRY_POLICY.MAX_RECONCILIATION_PASSES;
+      const passes = Number(op.reconciliationPasses || 1);
+
+      if (passes >= maxPasses) {
+        await StorageJournal.markDeadLetter(op.operationId, op.epoch, {
+          errorDetails:
+            'Remote S3 deletion failed during orphan compensation; max retries exhausted',
+          lockedBy: effectiveWorkerId,
+          now
+        }).catch(() => {});
+        return { action: 'DEAD_LETTERED', operationId: op.operationId };
+      }
+
+      const delayMs = computeBackoffDelayMs(passes, options);
+      // Do NOT mark compensated if remote delete failed! Reset to AMBIGUOUS with bounded backoff
       await StorageJournal.updateOne(
         { operationId: op.operationId, epoch: op.epoch, lockedBy: effectiveWorkerId },
         {
           $set: {
             status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
-            quarantinedUntil: new Date(Date.now() + 30000),
+            quarantinedUntil: new Date(now.getTime() + delayMs),
             lockedUntil: null,
             lockedBy: null,
-            errorDetails: 'Remote S3 deletion failed during orphan compensation; re-quarantined'
+            errorDetails: 'Remote S3 deletion failed during orphan compensation; re-quarantined',
+            updatedAt: now
           },
           $inc: { epoch: 1 }
         }
@@ -469,8 +573,10 @@ export class StorageReconciliationService {
 
     if (!head) {
       // Object is already gone from S3; deletion confirmed!
+      const now = resolveNow(options);
       const confRes = await StorageJournal.confirmOperation(op.operationId, op.epoch, {
-        lockedBy: effectiveWorkerId
+        lockedBy: effectiveWorkerId,
+        vacuumAt: new Date(now.getTime() + RECONCILIATION_RETRY_POLICY.DELETE_VACUUM_RETENTION_MS)
       });
       if (!confRes) {
         return { action: 'STALE_EPOCH_CONFLICT', operationId: op.operationId };
@@ -525,8 +631,10 @@ export class StorageReconciliationService {
 
     // Response is gone, but S3 object remains -> Delete it!
     await this.storageAdapter.deleteFile(destinationKey, options);
+    const now = resolveNow(options);
     const confRes = await StorageJournal.confirmOperation(op.operationId, op.epoch, {
-      lockedBy: effectiveWorkerId
+      lockedBy: effectiveWorkerId,
+      vacuumAt: new Date(now.getTime() + RECONCILIATION_RETRY_POLICY.DELETE_VACUUM_RETENTION_MS)
     });
     if (!confRes) {
       return { action: 'STALE_EPOCH_CONFLICT', operationId: op.operationId };
@@ -582,7 +690,9 @@ export class StorageReconciliationService {
           $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }]
         }
       ]
-    }).setOptions(readOpts).limit(limit);
+    })
+      .setOptions(readOpts)
+      .limit(limit);
 
     const results = [];
     for (const record of records) {
@@ -607,6 +717,91 @@ export class StorageReconciliationService {
       processedCount: results.length,
       results
     };
+  }
+
+  /**
+   * Read-only bounded observability snapshot of StorageJournal state.
+   * Never exposes raw storage keys, buckets, errorDetails, or credentials.
+   */
+  async getStorageJournalStatusSnapshot(options = {}) {
+    const now = resolveNow(options);
+    try {
+      const unresolvedStatuses = [
+        STORAGE_JOURNAL_STATUS.PENDING,
+        STORAGE_JOURNAL_STATUS.CREATED,
+        STORAGE_JOURNAL_STATUS.DISPATCHED,
+        STORAGE_JOURNAL_STATUS.AMBIGUOUS,
+        STORAGE_JOURNAL_STATUS.RECONCILING
+      ];
+
+      const [statusRows, metaRows] = await Promise.all([
+        StorageJournal.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }], {
+          maxTimeMS: 2000
+        }),
+        StorageJournal.aggregate(
+          [
+            {
+              $group: {
+                _id: null,
+                quarantinedCount: {
+                  $sum: { $cond: [{ $gt: ['$quarantinedUntil', now] }, 1, 0] }
+                },
+                lockedCount: {
+                  $sum: { $cond: [{ $gt: ['$lockedUntil', now] }, 1, 0] }
+                },
+                confirmedAwaitingVacuumCount: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ['$status', STORAGE_JOURNAL_STATUS.CONFIRMED] },
+                          { $ne: ['$vacuumAt', null] }
+                        ]
+                      },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                oldestUnresolvedAt: {
+                  $min: {
+                    $cond: [{ $in: ['$status', unresolvedStatuses] }, '$updatedAt', null]
+                  }
+                },
+                lastReconciliationAt: { $max: '$lastReconciledAt' }
+              }
+            }
+          ],
+          { maxTimeMS: 2000 }
+        )
+      ]);
+
+      const countsByStatus = {};
+      for (const row of statusRows || []) {
+        if (row?._id) countsByStatus[row._id] = row.count;
+      }
+      const meta = metaRows?.[0] || {};
+
+      return {
+        ok: true,
+        timestamp: now.toISOString(),
+        countsByStatus,
+        quarantinedCount: meta.quarantinedCount || 0,
+        lockedCount: meta.lockedCount || 0,
+        confirmedAwaitingVacuumCount: meta.confirmedAwaitingVacuumCount || 0,
+        deadLetterCount: countsByStatus[STORAGE_JOURNAL_STATUS.DEAD_LETTER] || 0,
+        oldestUnresolvedAt: meta.oldestUnresolvedAt || null,
+        lastReconciliationAt: meta.lastReconciliationAt || null
+      };
+    } catch (err) {
+      logger.warn('storage_reconciliation.snapshot_failed', { error: err.message });
+      return {
+        ok: false,
+        timestamp: now.toISOString(),
+        error: 'SNAPSHOT_UNAVAILABLE',
+        countsByStatus: {}
+      };
+    }
   }
 }
 

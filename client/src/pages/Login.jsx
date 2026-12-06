@@ -10,7 +10,6 @@ const Login = () => {
   const dispatch = useDispatch();
   const { loading, error } = useSelector((state) => state.auth);
 
-
   const [formData, setFormData] = useState({
     email: '',
     password: ''
@@ -32,16 +31,16 @@ const Login = () => {
       const response = await api.post('/api/auth/login', formData);
 
       if (response.data.success) {
-        dispatch(loginSuccess({
-          user: response.data.data.user
-        }));
+        dispatch(
+          loginSuccess({
+            user: response.data.data.user
+          })
+        );
         api.notifyAuthLogin?.(response.data.data.user);
         navigate('/dashboard');
       }
     } catch (err) {
-      dispatch(loginFailure(
-        err.response?.data?.message || 'Login failed. Please try again.'
-      ));
+      dispatch(loginFailure(err.response?.data?.message || 'Login failed. Please try again.'));
     }
   };
 
@@ -62,58 +61,60 @@ const Login = () => {
               </div>
             )}
 
-          <div>
-            <label htmlFor="email" className="block mb-2 font-medium">
-              Email
-            </label>
-            <input
-              type="email"
-              id="email"
-              name="email"
-              value={formData.email}
-              onChange={handleChange}
-              required
-              className="input"
-              placeholder="you@example.com"
-            />
-          </div>
+            <div>
+              <label htmlFor="email" className="block mb-2 font-medium">
+                Email
+              </label>
+              <input
+                type="email"
+                id="email"
+                name="email"
+                value={formData.email}
+                onChange={handleChange}
+                required
+                className="input"
+                placeholder="you@example.com"
+              />
+            </div>
 
-          <div>
-            <label htmlFor="password" className="block mb-2 font-medium">
-              Password
-            </label>
-            <input
-              type="password"
-              id="password"
-              name="password"
-              value={formData.password}
-              onChange={handleChange}
-              required
-              minLength={6}
-              className="input"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label htmlFor="password" className="block mb-2 font-medium">
+                Password
+              </label>
+              <input
+                type="password"
+                id="password"
+                name="password"
+                value={formData.password}
+                onChange={handleChange}
+                required
+                minLength={6}
+                className="input"
+                placeholder="••••••••"
+              />
+            </div>
 
-          <div className="flex justify-end mt-2 mb-4">
-            <Link to="/forgot-password" className="text-sm font-medium hover:opacity-70 underline">
-              Forgot password?
-            </Link>
-          </div>
+            <div className="flex justify-end mt-2 mb-4">
+              <Link
+                to="/forgot-password"
+                className="text-sm font-medium hover:opacity-70 underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn btn-lg w-full btn-primary mt-2"
-          >
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
+            <button type="submit" disabled={loading} className="btn btn-lg w-full btn-primary mt-2">
+              {loading ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
         </div>
 
         <p className="text-center mt-8 opacity-70">
           Don&apos;t have an account?{' '}
-          <Link to="/register" className="font-semibold text-gray-900 dark:text-text-primary hover:underline">
+          <Link
+            to="/register"
+            className="font-semibold text-gray-900 dark:text-text-primary hover:underline"
+          >
             Sign up
           </Link>
         </p>

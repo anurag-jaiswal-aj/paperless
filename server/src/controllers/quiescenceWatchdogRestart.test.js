@@ -108,40 +108,27 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
 
       expect(initResult.success).toBe(true);
       expect(initResult.recovered).toBe(false);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.DRAINING);
-      expect(initResult.activeLeaseId).toBe(activeLeaseId);
-      expect(initResult.hardDeadline).toBeDefined();
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+      expect(initResult.previousLeaseId).toBe(activeLeaseId);
 
-      // Verify in-process monotonic watchdog tracking is active and bounded
+      // Verify in-process monotonic watchdog tracking is cleared on fail-closed RECOVERY_REQUIRED
       const watchdogState = quiescenceService.getMonotonicWatchdogState();
-      expect(watchdogState.leaseId).toBe(activeLeaseId);
-      expect(watchdogState.monotonicStartMs).toBeTypeOf('number');
-      expect(watchdogState.maxAllowedDurationMs).toBeGreaterThan(0);
-      expect(watchdogState.maxAllowedDurationMs).toBeLessThanOrEqual(120000);
+      expect(watchdogState.leaseId).toBeNull();
 
       // Verify quiescenceGate immediately blocks mutating requests (503)
       const postRes = await request(app)
         .post('/api/test-mutations')
-        .send({ payload: 'should-be-rejected-in-draining' });
+        .send({ payload: 'should-be-rejected-in-recovery-required' });
 
       expect(postRes.status).toBe(503);
-      expect(postRes.body.code).toBe('BACKUP_QUIESCENCE_ACTIVE');
+      expect(postRes.body.code).toBe('RECOVERY_REQUIRED');
 
-      // Verify markQuiesced can transition the restored lease to QUIESCED
+      // Verify markQuiesced and release with cleared leaseId are rejected
       const quiesceRes = await quiescenceService.markQuiesced({ leaseId: activeLeaseId });
-      expect(quiesceRes.success).toBe(true);
-      expect(quiesceRes.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
+      expect(quiesceRes.success).toBe(false);
 
-      // Verify release clears the lease and resets to NORMAL
       const releaseRes = await quiescenceService.release({ leaseId: activeLeaseId });
-      expect(releaseRes.success).toBe(true);
-      expect(releaseRes.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-
-      // Post-release mutating requests succeed
-      const allowedPost = await request(app)
-        .post('/api/test-mutations')
-        .send({ payload: 'allowed-after-release' });
-      expect(allowedPost.status).toBe(201);
+      expect(releaseRes.success).toBe(false);
     });
 
     it('test restart during QUIESCED: restores active QUIESCED lease and maintains write barrier while allowing reads', async () => {
@@ -172,13 +159,13 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       const initResult = await quiescenceService.initialize();
       expect(initResult.success).toBe(true);
       expect(initResult.recovered).toBe(false);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
-      expect(initResult.activeLeaseId).toBe(activeLeaseId);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+      expect(initResult.previousLeaseId).toBe(activeLeaseId);
 
       // Mutating operations rejected (503)
       const postRes = await request(app)
         .post('/api/test-mutations')
-        .send({ title: 'Mutating during QUIESCED after restart' });
+        .send({ title: 'Mutating during RECOVERY_REQUIRED after restart' });
       expect(postRes.status).toBe(503);
 
       // Read-only operations allowed (200)
@@ -186,14 +173,13 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       expect(readRes.status).toBe(200);
       expect(readRes.body.data).toBe('read-ok');
 
-      // Heartbeat renewal works on restored lease
+      // Heartbeat renewal is rejected on RECOVERY_REQUIRED
       const hbRes = await request(app)
         .post('/api/admin/quiescence/heartbeat')
         .set('Authorization', `Bearer ${TEST_BACKUP_TOKEN}`)
         .send({ leaseId: activeLeaseId, heartbeatExtendMs: 20000 });
-      expect(hbRes.status).toBe(200);
-      expect(hbRes.body.success).toBe(true);
-      expect(hbRes.body.leaseId).toBe(activeLeaseId);
+      expect(hbRes.status).toBeGreaterThanOrEqual(400);
+      expect(hbRes.body.success).toBe(false);
     });
 
     it('test restart during ACQUIRING: auto-recovers interrupted/stalled acquisition to NORMAL', async () => {
@@ -220,24 +206,22 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       // Server reboot
       const initResult = await quiescenceService.initialize();
       expect(initResult.success).toBe(true);
-      expect(initResult.recovered).toBe(true);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(initResult.recovered).toBe(false);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(initResult.previousStatus).toBe(BACKUP_LEASE_STATUS.ACQUIRING);
 
-      // Verify DB document was atomically reset to NORMAL
+      // Verify DB document was atomically reset to RECOVERY_REQUIRED
       const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(doc.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-      expect(doc.leaseId).toBeNull();
+      expect(doc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Immediate new acquire succeeds cleanly
+      // Immediate new acquire is blocked while in RECOVERY_REQUIRED
       const acqRes = await request(app)
         .post('/api/admin/quiescence/acquire')
         .set('Authorization', `Bearer ${TEST_BACKUP_TOKEN}`)
         .send({ owner: 'fresh-worker-after-interrupted-acquire' });
 
-      expect(acqRes.status).toBe(200);
-      expect(acqRes.body.success).toBe(true);
-      expect(acqRes.body.leaseId).not.toBe(stalledLeaseId);
+      expect(acqRes.status).toBeGreaterThanOrEqual(400);
+      expect(acqRes.body.success).toBe(false);
     });
 
     it('test restart immediately before expiry: restores active lease clamped to remaining milliseconds, then cleanly expires', async () => {
@@ -263,30 +247,24 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
         }
       );
 
-      // Server reboot immediately before expiry
+      // Server reboot immediately before expiry: fails closed to RECOVERY_REQUIRED
       const initResult = await quiescenceService.initialize();
       expect(initResult.success).toBe(true);
       expect(initResult.recovered).toBe(false);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
-
-      // Check status: remaining duration is small positive number <= 120ms
-      const initialStatus = await quiescenceService.getStatus();
-      expect(initialStatus.isExpired).toBe(false);
-      expect(initialStatus.remainingDurationMs).toBeLessThanOrEqual(120);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
       // Wait 150ms for expiry to naturally pass
       await new Promise((r) => setTimeout(r, 150));
 
-      // After natural expiry: getStatus reports NORMAL and isExpired: true
+      // After natural expiry: getStatus reports RECOVERY_REQUIRED
       const postExpiryStatus = await quiescenceService.getStatus();
-      expect(postExpiryStatus.isExpired).toBe(true);
-      expect(postExpiryStatus.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(postExpiryStatus.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Mutating operations are now admitted
+      // Mutating operations remain blocked (503) in RECOVERY_REQUIRED
       const postRes = await request(app)
         .post('/api/test-mutations')
-        .send({ title: 'Admitted after near-expiry passes' });
-      expect(postRes.status).toBe(201);
+        .send({ title: 'Blocked in RECOVERY_REQUIRED' });
+      expect(postRes.status).toBe(503);
     });
 
     it('test restart after expiry: auto-recovers stale expired lease to NORMAL and admits mutations', async () => {
@@ -312,21 +290,19 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       // Server reboot
       const initResult = await quiescenceService.initialize();
       expect(initResult.success).toBe(true);
-      expect(initResult.recovered).toBe(true);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(initResult.recovered).toBe(false);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(initResult.previousLeaseId).toBe(expiredLeaseId);
 
-      // Verify DB document is cleanly NORMAL
+      // Verify DB document is RECOVERY_REQUIRED
       const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(doc.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-      expect(doc.leaseId).toBeNull();
-      expect(doc.expiresAt).toBeNull();
+      expect(doc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Mutations permitted immediately
+      // Mutations blocked (503) in RECOVERY_REQUIRED
       const postRes = await request(app)
         .post('/api/test-mutations')
-        .send({ title: 'Admitted after expired restart' });
-      expect(postRes.status).toBe(201);
+        .send({ title: 'Blocked after expired restart' });
+      expect(postRes.status).toBe(503);
     });
   });
 
@@ -364,20 +340,20 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
         expect(hbRes.body.success).toBe(false);
         expect(['LEASE_EXPIRED', 'WATCHDOG_DEADLINE_EXCEEDED']).toContain(hbRes.body.reason);
 
-        // System status reports expired -> effective status NORMAL
+        // System status reports expired -> fail-closed status RECOVERY_REQUIRED
         const statusRes = await request(app)
           .get('/api/admin/quiescence/status')
           .set('Authorization', `Bearer ${TEST_BACKUP_TOKEN}`);
 
         expect(statusRes.status).toBe(200);
         expect(statusRes.body.isExpired).toBe(true);
-        expect(statusRes.body.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+        expect(statusRes.body.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-        // Quiescence gate fails closed to allow normal traffic
+        // Quiescence gate fails closed (503)
         const postRes = await request(app)
           .post('/api/test-mutations')
-          .send({ title: 'Traffic admitted after forward clock jump expires lease' });
-        expect(postRes.status).toBe(201);
+          .send({ title: 'Traffic blocked after forward clock jump expires lease' });
+        expect(postRes.status).toBe(503);
       } finally {
         vi.restoreAllMocks();
       }
@@ -434,10 +410,10 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       expect(expiredHbRes.body.success).toBe(false);
       expect(expiredHbRes.body.reason).toBe('WATCHDOG_DEADLINE_EXCEEDED');
 
-      // Status query also reflects monotonic expiry
+      // Status query also reflects monotonic expiry (fail-closed RECOVERY_REQUIRED)
       const statusRes = await quiescenceService.getStatus();
       expect(statusRes.isExpired).toBe(true);
-      expect(statusRes.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(statusRes.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(statusRes.remainingDurationMs).toBe(0);
     });
 
@@ -595,7 +571,9 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       currentWallTime += 150000; // Wall advances by 150s
 
       // Monotonic remaining in P1 is 30s
-      expect(quiescenceService.getMonotonicRemainingMs(acquireRes.leaseId)).toBeLessThanOrEqual(30000);
+      expect(quiescenceService.getMonotonicRemainingMs(acquireRes.leaseId)).toBeLessThanOrEqual(
+        30000
+      );
 
       // 3. Move host wall clock backwards by 2 minutes (120 seconds)
       currentWallTime -= 120000; // Wall clock is shifted backwards!
@@ -606,30 +584,26 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
 
       const initResult = await quiescenceService.initialize();
       expect(initResult.success).toBe(true);
-      expect(initResult.recovered).toBe(false); // Still unexpired because 30s remain
+      expect(initResult.recovered).toBe(false);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Reconstructed watchdog MUST be clamped by host monotonic remaining (<= 30,000ms), NOT wall remaining (150,000ms)!
-      const reconstructedRemaining = quiescenceService.getMonotonicRemainingMs(acquireRes.leaseId);
-      expect(reconstructedRemaining).toBeLessThanOrEqual(30000);
-      expect(reconstructedRemaining).toBeGreaterThan(0);
+      // Monotonic watchdog is cleared on fail-closed RECOVERY_REQUIRED
+      const watchdogState = quiescenceService.getMonotonicWatchdogState();
+      expect(watchdogState.leaseId).toBeNull();
 
       // 5. Advance another 31 seconds of physical time (total physical time = 181s)
       currentMonoMs += 31000;
       mockPerfNow += 31000;
       currentWallTime += 31000;
 
-      // Watchdog must now be strictly EXPIRED!
-      expect(quiescenceService.isMonotonicWatchdogExpired(acquireRes.leaseId)).toBe(true);
-
       const status = await quiescenceService.getStatus();
-      expect(status.isExpired).toBe(true);
-      expect(status.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(status.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Mutating requests must now pass through the gate!
+      // Mutating requests remain blocked (503) in RECOVERY_REQUIRED
       const postExpiryRes = await request(app)
         .post('/api/test-mutations')
-        .send({ test: 'allowed-post-watchdog' });
-      expect(postExpiryRes.status).toBe(201);
+        .send({ test: 'blocked-in-recovery-required' });
+      expect(postExpiryRes.status).toBe(503);
     });
 
     it('Scenario 2: Host reboot auto-recovers active lease to NORMAL (fail-closed)', async () => {
@@ -664,18 +638,17 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
       const initResult = await quiescenceService.initialize();
 
       expect(initResult.success).toBe(true);
-      expect(initResult.recovered).toBe(true);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(initResult.recovered).toBe(false);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
       const updatedDoc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(updatedDoc.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-      expect(updatedDoc.leaseId).toBeNull();
+      expect(updatedDoc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // Mutations are admitted immediately
+      // Mutations remain blocked (503) in RECOVERY_REQUIRED
       const writeRes = await request(app)
         .post('/api/test-mutations')
-        .send({ state: 'unlocked-post-reboot' });
-      expect(writeRes.status).toBe(201);
+        .send({ state: 'blocked-post-reboot' });
+      expect(writeRes.status).toBe(503);
     });
 
     it('Scenario 3: Heartbeat rejected if host rebooted, monotonic deadline exhausted, or clock rolled back', async () => {
@@ -780,7 +753,9 @@ describe('Phase 4.4 Workstream 2D.1A: Monotonic Watchdog & Restart-Safe Lease Se
         .send({ leaseId: noSqlLeaseId });
 
       expect(heartbeatRes.status).toBe(400);
-      expect(heartbeatRes.body.message).toMatch(/leaseId is required and must be a non-empty string/);
+      expect(heartbeatRes.body.message).toMatch(
+        /leaseId is required and must be a non-empty string/
+      );
     });
   });
 });

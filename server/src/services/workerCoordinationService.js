@@ -101,7 +101,7 @@ export const isQuiescenceActive = async () => {
           (status?.status === 'DRAINING' ||
             status?.status === 'QUIESCED' ||
             status?.status === 'RECOVERY_REQUIRED') &&
-            !status?.isExpired
+          !status?.isExpired
         );
       }
     } catch {
@@ -419,11 +419,7 @@ export const registerWorkerTask = (workerName, asyncFnOrPromise, options = {}) =
  */
 export const wrapWorker = (workerName, workerFn, defaultOptions = {}) => {
   return (...args) =>
-    registerWorkerTask(
-      workerName,
-      (context) => workerFn(...args, context),
-      defaultOptions
-    );
+    registerWorkerTask(workerName, (context) => workerFn(...args, context), defaultOptions);
 };
 
 export default {

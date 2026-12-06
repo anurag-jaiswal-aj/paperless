@@ -2007,7 +2007,9 @@ describe('Response Controller - Phase 2', () => {
         const getStreamSpy = vi.spyOn(storageService, 'getFileStream');
 
         const res = await request(app)
-          .get(`/api/responses/${fileForm._id}/${foreignStagingResponse._id}/file/${fileQuestion._id}`)
+          .get(
+            `/api/responses/${fileForm._id}/${foreignStagingResponse._id}/file/${fileQuestion._id}`
+          )
           .set('Cookie', [`token=${ownerToken}`]);
 
         expect(res.status).toBe(404);
@@ -2035,7 +2037,9 @@ describe('Response Controller - Phase 2', () => {
         const getStreamSpy = vi.spyOn(storageService, 'getFileStream');
 
         const res = await request(app)
-          .get(`/api/responses/${fileForm._id}/${traversalKeyResponse._id}/file/${fileQuestion._id}`)
+          .get(
+            `/api/responses/${fileForm._id}/${traversalKeyResponse._id}/file/${fileQuestion._id}`
+          )
           .set('Cookie', [`token=${ownerToken}`]);
 
         expect(res.status).toBe(404);
@@ -5007,68 +5011,78 @@ describe('Response Controller - Phase 2', () => {
         sendEmailSpy.mockRestore();
       });
 
-      it('Batch C1/C2: body stream inactivity watchdog destroys stalled stream', async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-        const stalledStream = new Readable({
-          read() {
-            // Emits initial chunk then stalls indefinitely
-            this.push('initial-chunk');
-          }
-        });
-
-        const fileQuestion = await Question.create({
-          formId: testForm._id,
-          type: 'file',
-          label: 'Attachment',
-          order: 1
-        });
-
-        const fileResponse = await Response.create({
-          formId: testForm._id,
-          answers: [
-            {
-              questionId: fileQuestion._id,
-              value: {
-                key: `forms/${testForm._id}/responses/stall-test.pdf`,
-                originalName: 'stall.pdf',
-                mimeType: 'application/pdf',
-                size: 100
-              }
-            }
-          ]
-        });
-
-        vi.spyOn(storageService, 'getFileStream').mockResolvedValueOnce({
-          stream: stalledStream,
-          contentType: 'application/pdf',
-          contentLength: 100
-        });
-
-        const { PassThrough } = await import('stream');
-        const resStream = new PassThrough();
-        resStream.setHeader = vi.fn();
-        resStream.removeHeader = vi.fn();
-        resStream.headersSent = true;
-
-        const req = {
-          params: {
-            formId: testForm._id.toString(),
-            responseId: fileResponse._id.toString(),
-            questionId: fileQuestion._id.toString()
-          },
-          user: { id: testForm.ownerId.toString() }
-        };
-        const next = vi.fn();
-
-        downloadResponseFile(req, resStream, next);
-        await new Promise((resolve) => resStream.once('pipe', resolve));
-
-        // Advance timers to trigger the 30s inactivity watchdog
-        await vi.advanceTimersByTimeAsync(30000);
-
-        expect(stalledStream.destroyed).toBe(true);
+      afterEach(() => {
         vi.useRealTimers();
+      });
+
+      it('Batch C1/C2: body stream inactivity watchdog destroys stalled stream', async () => {
+        try {
+          const stalledStream = new Readable({
+            read() {
+              // Emits initial chunk then stalls indefinitely
+              this.push('initial-chunk');
+            }
+          });
+
+          const fileQuestion = await Question.create({
+            formId: testForm._id,
+            type: 'file',
+            label: 'Attachment',
+            order: 1
+          });
+
+          const fileResponse = await Response.create({
+            formId: testForm._id,
+            answers: [
+              {
+                questionId: fileQuestion._id,
+                value: {
+                  key: `forms/${testForm._id}/responses/stall-test.pdf`,
+                  originalName: 'stall.pdf',
+                  mimeType: 'application/pdf',
+                  size: 100
+                }
+              }
+            ]
+          });
+
+          vi.spyOn(storageService, 'getFileStream').mockResolvedValueOnce({
+            stream: stalledStream,
+            contentType: 'application/pdf',
+            contentLength: 100
+          });
+
+          const { PassThrough } = await import('stream');
+          const resStream = new PassThrough();
+          resStream.setHeader = vi.fn();
+          resStream.removeHeader = vi.fn();
+          resStream.headersSent = true;
+
+          const req = {
+            params: {
+              formId: testForm._id.toString(),
+              responseId: fileResponse._id.toString(),
+              questionId: fileQuestion._id.toString()
+            },
+            user: { id: testForm.ownerId.toString() }
+          };
+          const next = vi.fn();
+
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          downloadResponseFile(req, resStream, next);
+          await new Promise((resolve) => resStream.once('pipe', resolve));
+
+          // Advance timers to trigger the 30s inactivity watchdog
+          await vi.advanceTimersByTimeAsync(30000);
+
+          expect(stalledStream.destroyed).toBe(true);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('Batch C1/C2 timer isolation: real timers are restored for subsequent tests', () => {
+        expect(vi.isFakeTimers()).toBe(false);
       });
 
       it('Batch C2: client disconnect mid-stream destroys S3 stream and logs info', async () => {
@@ -5477,6 +5491,828 @@ describe('Response Controller - Phase 2', () => {
       expect(escapeHtml(undefined)).toBe('');
       expect(escapeHtml('')).toBe('');
       expect(escapeHtml(42)).toBe('42');
+    });
+  });
+
+  describe('M6: Question.validation enforcement in submitResponse', () => {
+    it('enforces min and max on number questions', async () => {
+      const form = await Form.create({
+        title: 'Number Validation Form',
+        ownerId: new mongoose.Types.ObjectId(),
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'number',
+        label: 'Age',
+        order: 0,
+        validation: { min: 18, max: 65 }
+      });
+
+      const tooLow = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 10 }] });
+      expect(tooLow.status).toBe(400);
+      expect(tooLow.body.message).toContain('at least 18');
+
+      const tooHigh = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 70 }] });
+      expect(tooHigh.status).toBe(400);
+      expect(tooHigh.body.message).toContain('at most 65');
+
+      const valid = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 30 }] });
+      expect(valid.status).toBe(201);
+    });
+
+    it('enforces minLength, maxLength, and pattern on text questions and ignores malformed regex', async () => {
+      const form = await Form.create({
+        title: 'Text Validation Form',
+        ownerId: new mongoose.Types.ObjectId(),
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Code',
+        order: 0,
+        validation: { minLength: 3, maxLength: 6, pattern: '^[A-Z0-9]+$' }
+      });
+
+      const tooShort = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 'AB' }] });
+      expect(tooShort.status).toBe(400);
+      expect(tooShort.body.message).toContain('at least 3 characters');
+
+      const tooLong = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 'ABCDEFG' }] });
+      expect(tooLong.status).toBe(400);
+      expect(tooLong.body.message).toContain('at most 6 characters');
+
+      const badPattern = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 'ab12' }] });
+      expect(badPattern.status).toBe(400);
+      expect(badPattern.body.message).toContain('does not match the required format');
+
+      const valid = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 'AB12' }] });
+      expect(valid.status).toBe(201);
+
+      const qBadRegex = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Broken Regex',
+        order: 1,
+        validation: { pattern: '[unclosed' }
+      });
+      const withBadRegex = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({
+          answers: [
+            { questionId: q._id.toString(), value: 'AB12' },
+            { questionId: qBadRegex._id.toString(), value: 'anything' }
+          ]
+        });
+      expect(withBadRegex.status).toBe(400);
+      expect(withBadRegex.body.message).toContain('invalid validation pattern');
+    });
+
+    it('rejects unsafe ReDoS pattern and does not persist invalid responses', async () => {
+      const form = await Form.create({
+        title: 'ReDoS Guard Form',
+        ownerId: new mongoose.Types.ObjectId(),
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Safe Text',
+        order: 0,
+        validation: { pattern: '(a+)+$' }
+      });
+
+      const res = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id.toString(), value: 'aaaa!' }] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('unsafe or invalid validation pattern');
+
+      const count = await Response.countDocuments({ formId: form._id });
+      expect(count).toBe(0);
+    });
+
+    it('handles numeric edge cases (0, negative, decimal, whitespace, boolean, array, object, Infinity)', async () => {
+      const form = await Form.create({
+        title: 'Numeric Edge Cases Form',
+        ownerId: new mongoose.Types.ObjectId(),
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'number',
+        label: 'Score',
+        order: 0,
+        validation: { min: 0, max: 100 }
+      });
+
+      for (const validVal of [0, -0, 50.5, '0', '99.9']) {
+        const res = await request(app)
+          .post(`/api/responses/${form._id}`)
+          .send({ answers: [{ questionId: q._id.toString(), value: validVal }] });
+        expect(res.status).toBe(201);
+      }
+
+      for (const invalidVal of ['   ', true, false, [1], { a: 1 }, 'NaN', 'Infinity', -1, 101]) {
+        const res = await request(app)
+          .post(`/api/responses/${form._id}`)
+          .send({ answers: [{ questionId: q._id.toString(), value: invalidVal }] });
+        expect(res.status).toBe(400);
+      }
+    });
+  });
+
+  describe('M7: Date-Range Filtering Consistency (getResponses, getResponseAnalytics, exportResponses)', () => {
+    it('filters responses, analytics, and CSV export consistently using inclusive endDate and rejects invalid/reversed dates', async () => {
+      const owner = await User.create({
+        name: 'M7 Owner',
+        email: `m7-owner-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET);
+      const form = await Form.create({
+        title: 'M7 Date Filter Form',
+        ownerId: owner._id,
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Note',
+        order: 0
+      });
+
+      await Response.create([
+        {
+          formId: form._id,
+          answers: [{ questionId: q._id, value: 'Early' }],
+          commitStatus: 'committed',
+          createdAt: new Date('2026-11-01T10:00:00.000Z')
+        },
+        {
+          formId: form._id,
+          answers: [{ questionId: q._id, value: 'Mid' }],
+          commitStatus: 'committed',
+          createdAt: new Date('2026-11-10T18:30:00.000Z')
+        },
+        {
+          formId: form._id,
+          answers: [{ questionId: q._id, value: 'PendingMid' }],
+          commitStatus: 'pending',
+          createdAt: new Date('2026-11-10T19:00:00.000Z')
+        },
+        {
+          formId: form._id,
+          answers: [{ questionId: q._id, value: 'Late' }],
+          commitStatus: 'committed',
+          createdAt: new Date('2026-11-20T10:00:00.000Z')
+        }
+      ]);
+
+      const listRes = await request(app)
+        .get(`/api/responses/${form._id}?startDate=2026-11-05&endDate=2026-11-10`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data).toHaveLength(1);
+      expect(listRes.body.data[0].answers[0].value).toBe('Mid');
+
+      const analyticsRes = await request(app)
+        .get(`/api/responses/${form._id}/analytics?startDate=2026-11-05&endDate=2026-11-10`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(analyticsRes.status).toBe(200);
+      expect(analyticsRes.body.data.totalResponses).toBe(1);
+
+      const exportRes = await request(app)
+        .get(`/api/responses/${form._id}/export?format=csv&startDate=2026-11-05&endDate=2026-11-10`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(exportRes.status).toBe(200);
+      expect(exportRes.text).toContain('Mid');
+      expect(exportRes.text).not.toContain('Early');
+      expect(exportRes.text).not.toContain('Late');
+      expect(exportRes.text).not.toContain('PendingMid');
+
+      const reversedRes = await request(app)
+        .get(`/api/responses/${form._id}?startDate=2026-11-15&endDate=2026-11-10`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(reversedRes.status).toBe(400);
+
+      const invalidRes = await request(app)
+        .get(`/api/responses/${form._id}/analytics?startDate=not-a-date`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(invalidRes.status).toBe(400);
+
+      const invalidLeapRes = await request(app)
+        .get(`/api/responses/${form._id}?startDate=2023-02-29`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(invalidLeapRes.status).toBe(400);
+
+      const leapDayRes = await request(app)
+        .get(`/api/responses/${form._id}?startDate=2024-02-29&endDate=2024-02-29`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(leapDayRes.status).toBe(200);
+
+      // M10.2: Rejects non-string date query parameters (arrays, objects) with 400
+      const arrayParamRes = await request(app)
+        .get(`/api/responses/${form._id}?startDate=2026-11-05&startDate=2026-11-06`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(arrayParamRes.status).toBe(400);
+      expect(arrayParamRes.body.message).toContain('must be a string');
+
+      const objectParamRes = await request(app)
+        .get(`/api/responses/${form._id}/analytics?startDate[gt]=2026-11-05`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(objectParamRes.status).toBe(400);
+      expect(objectParamRes.body.message).toContain('must be a string');
+
+      const exportArrayRes = await request(app)
+        .get(`/api/responses/${form._id}/export?endDate=2026-11-10&endDate=2026-11-11`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(exportArrayRes.status).toBe(400);
+      expect(exportArrayRes.body.message).toContain('must be a string');
+    });
+  });
+
+  describe('M11: Response Keyword Search (getResponses, getAnalytics, exportResponses)', () => {
+    it('filters responses, analytics, pagination, and exports consistently while enforcing input boundaries and security', async () => {
+      const owner = await User.create({
+        name: 'M11 Owner',
+        email: `m11-owner-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const otherUser = await User.create({
+        name: 'M11 Other',
+        email: `m11-other-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const otherToken = jwt.sign({ id: otherUser._id }, process.env.JWT_SECRET || 'secret');
+
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'M11 Search Form',
+        status: 'published'
+      });
+      const otherForm = await Form.create({
+        ownerId: otherUser._id,
+        title: 'M11 Other Form',
+        status: 'published'
+      });
+
+      const qText = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Feedback',
+        order: 0
+      });
+      const qEmail = await Question.create({
+        formId: form._id,
+        type: 'email',
+        label: 'Contact Email',
+        order: 1
+      });
+      const qFile = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'Attachment',
+        order: 2
+      });
+      const qOther = await Question.create({
+        formId: otherForm._id,
+        type: 'short_text',
+        label: 'Feedback',
+        order: 0
+      });
+
+      // Matching response 1 (two matching answers to verify no duplicates)
+      await Response.create({
+        formId: form._id,
+        commitStatus: 'committed',
+        createdAt: new Date('2026-11-06T12:00:00.000Z'),
+        answers: [
+          { questionId: qText._id, value: 'Urgent REFUND needed for order ($100)' },
+          { questionId: qEmail._id, value: 'refund-team@example.com' }
+        ]
+      });
+
+      // Matching response 2 (outside date range)
+      await Response.create({
+        formId: form._id,
+        commitStatus: 'committed',
+        createdAt: new Date('2026-11-01T12:00:00.000Z'),
+        answers: [{ questionId: qText._id, value: 'Old refund request' }]
+      });
+
+      // Non-matching response with file object containing "refund" in key/originalName
+      await Response.create({
+        formId: form._id,
+        commitStatus: 'committed',
+        createdAt: new Date('2026-11-07T12:00:00.000Z'),
+        answers: [
+          { questionId: qText._id, value: 'General feedback' },
+          {
+            questionId: qFile._id,
+            value: { key: 'uploads/refund-receipt.pdf', originalName: 'refund-receipt.pdf' }
+          }
+        ]
+      });
+
+      // Pending response containing "refund" (must be excluded)
+      await Response.create({
+        formId: form._id,
+        commitStatus: 'pending',
+        createdAt: new Date('2026-11-08T12:00:00.000Z'),
+        answers: [{ questionId: qText._id, value: 'Pending refund' }]
+      });
+
+      // Other form response containing "refund" (must not leak)
+      await Response.create({
+        formId: otherForm._id,
+        commitStatus: 'committed',
+        createdAt: new Date('2026-11-06T12:00:00.000Z'),
+        answers: [{ questionId: qOther._id, value: 'Other form refund' }]
+      });
+
+      // 1. Missing & whitespace-only search preserve all 3 committed responses
+      const unfilteredRes = await request(app)
+        .get(`/api/responses/${form._id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(unfilteredRes.status).toBe(200);
+      expect(unfilteredRes.body.pagination.total).toBe(3);
+
+      const blankSearchRes = await request(app)
+        .get(`/api/responses/${form._id}?search=%20%20%20`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(blankSearchRes.status).toBe(200);
+      expect(blankSearchRes.body.pagination.total).toBe(3);
+
+      // 2. Case-insensitive + trimmed keyword search matches 2 responses, ignores file object & pending & other form
+      const searchRes = await request(app)
+        .get(`/api/responses/${form._id}?search=%20refund%20`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.data).toHaveLength(2);
+      expect(searchRes.body.pagination.total).toBe(2);
+
+      // 3. Regex metacharacters treated literally
+      const regexRes = await request(app)
+        .get(`/api/responses/${form._id}?search=${encodeURIComponent('($100)')}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(regexRes.status).toBe(200);
+      expect(regexRes.body.data).toHaveLength(1);
+      expect(regexRes.body.data[0].answers[0].value).toContain('($100)');
+
+      // 4. Combined search + date range
+      const combinedRes = await request(app)
+        .get(`/api/responses/${form._id}?search=refund&startDate=2026-11-05&endDate=2026-11-10`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(combinedRes.status).toBe(200);
+      expect(combinedRes.body.data).toHaveLength(1);
+      expect(combinedRes.body.pagination.total).toBe(1);
+
+      // 5. Analytics consistency
+      const analyticsRes = await request(app)
+        .get(
+          `/api/responses/${form._id}/analytics?search=refund&startDate=2026-11-05&endDate=2026-11-10`
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(analyticsRes.status).toBe(200);
+      expect(analyticsRes.body.data.totalResponses).toBe(1);
+
+      // 6. CSV and JSON export consistency
+      const csvRes = await request(app)
+        .get(
+          `/api/responses/${form._id}/export?format=csv&search=refund&startDate=2026-11-05&endDate=2026-11-10`
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.text).toContain('Urgent REFUND needed');
+      expect(csvRes.text).not.toContain('Old refund request');
+      expect(csvRes.text).not.toContain('General feedback');
+
+      const jsonRes = await request(app)
+        .get(
+          `/api/responses/${form._id}/export?format=json&search=refund&startDate=2026-11-05&endDate=2026-11-10`
+        )
+        .set('Authorization', `Bearer ${token}`);
+      expect(jsonRes.status).toBe(200);
+      expect(jsonRes.body.data.responses).toHaveLength(1);
+
+      // 7. Authorization check
+      const unauthRes = await request(app)
+        .get(`/api/responses/${form._id}?search=refund`)
+        .set('Authorization', `Bearer ${otherToken}`);
+      expect(unauthRes.status).toBe(403);
+
+      // 8. Invalid search inputs rejected with HTTP 400
+      const arraySearchRes = await request(app)
+        .get(`/api/responses/${form._id}?search=a&search=b`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(arraySearchRes.status).toBe(400);
+
+      const objSearchRes = await request(app)
+        .get(`/api/responses/${form._id}?search[$regex]=.*`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(objSearchRes.status).toBe(400);
+
+      const longSearchRes = await request(app)
+        .get(`/api/responses/${form._id}?search=${'x'.repeat(201)}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(longSearchRes.status).toBe(400);
+
+      // 9. Null bytes rejected with HTTP 400 across all 3 endpoints
+      const nullListRes = await request(app)
+        .get(`/api/responses/${form._id}?search=${encodeURIComponent('refund\0')}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(nullListRes.status).toBe(400);
+      expect(nullListRes.body.message).toContain('null bytes');
+
+      const nullAnalyticsRes = await request(app)
+        .get(`/api/responses/${form._id}/analytics?search=%00`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(nullAnalyticsRes.status).toBe(400);
+
+      const nullExportRes = await request(app)
+        .get(`/api/responses/${form._id}/export?format=csv&search=${encodeURIComponent('a\0b')}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(nullExportRes.status).toBe(400);
+    });
+
+    it('M11.1: searches all supported text/choice/array answer types while excluding numeric and file answers', async () => {
+      const owner = await User.create({
+        name: 'M11.1 Owner',
+        email: `m11-1-owner-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'M11.1 Types Form',
+        status: 'published'
+      });
+
+      const qLong = await Question.create({
+        formId: form._id,
+        type: 'long_text',
+        label: 'Long',
+        order: 0
+      });
+      const qSingle = await Question.create({
+        formId: form._id,
+        type: 'single_choice',
+        label: 'Single',
+        order: 1
+      });
+      const qDrop = await Question.create({
+        formId: form._id,
+        type: 'dropdown',
+        label: 'Drop',
+        order: 2
+      });
+      const qDate = await Question.create({
+        formId: form._id,
+        type: 'date',
+        label: 'Date',
+        order: 3
+      });
+      const qMulti = await Question.create({
+        formId: form._id,
+        type: 'multiple_choice',
+        label: 'Multi',
+        order: 4
+      });
+      const qCheck = await Question.create({
+        formId: form._id,
+        type: 'checkbox',
+        label: 'Check',
+        order: 5
+      });
+      const qNum = await Question.create({
+        formId: form._id,
+        type: 'number',
+        label: 'Num',
+        order: 6
+      });
+      const qRating = await Question.create({
+        formId: form._id,
+        type: 'rating',
+        label: 'Rating',
+        order: 7
+      });
+
+      await Response.create({
+        formId: form._id,
+        commitStatus: 'committed',
+        answers: [
+          { questionId: qLong._id, value: 'Detailed alpha explanation' },
+          { questionId: qSingle._id, value: 'beta-option' },
+          { questionId: qDrop._id, value: 'gamma-choice' },
+          { questionId: qDate._id, value: '2026-11-20' },
+          { questionId: qMulti._id, value: ['delta-one', 'epsilon-two'] },
+          { questionId: qCheck._id, value: ['zeta-check'] },
+          { questionId: qNum._id, value: 4242 },
+          { questionId: qRating._id, value: 5 }
+        ]
+      });
+
+      for (const term of [
+        'alpha',
+        'beta-option',
+        'gamma-choice',
+        '2026-11-20',
+        'delta-one',
+        'zeta-check'
+      ]) {
+        const res = await request(app)
+          .get(`/api/responses/${form._id}?search=${encodeURIComponent(term)}`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(res.status).toBe(200);
+        expect(res.body.pagination.total).toBe(1);
+      }
+
+      // Numeric values are not matched by string $regex
+      const numRes = await request(app)
+        .get(`/api/responses/${form._id}?search=4242`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(numRes.status).toBe(200);
+      expect(numRes.body.pagination.total).toBe(0);
+    });
+  });
+
+  describe('M13: Submission Lifecycle Enforcement (Schedule, maxResponses, notifyOnSubmission)', () => {
+    it('enforces opensAt, closesAt, and maxResponses with machine-readable error codes', async () => {
+      const owner = await User.create({
+        name: 'M13 Sub Owner',
+        email: `m13-sub-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const futureOpen = new Date(Date.now() + 60 * 60 * 1000);
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'Scheduled Form',
+        status: 'published',
+        settings: {
+          opensAt: futureOpen,
+          maxResponses: 1,
+          notifyOnSubmission: false
+        }
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Name',
+        order: 0
+      });
+
+      // 1. Before opensAt -> 403 FORM_NOT_YET_OPEN
+      const earlyRes = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id, value: 'Alice' }] });
+      expect(earlyRes.status).toBe(403);
+      expect(earlyRes.body.code).toBe('FORM_NOT_YET_OPEN');
+
+      // 2. Past closesAt -> 403 FORM_SCHEDULE_CLOSED
+      form.settings.opensAt = null;
+      form.settings.closesAt = new Date(Date.now() - 60 * 1000);
+      await form.save();
+      const lateRes = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id, value: 'Alice' }] });
+      expect(lateRes.status).toBe(403);
+      expect(lateRes.body.code).toBe('FORM_SCHEDULE_CLOSED');
+
+      // 3. Open window, maxResponses = 1: first succeeds, second returns 403 FORM_MAX_RESPONSES_REACHED
+      form.settings.closesAt = null;
+      await form.save();
+
+      const firstRes = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id, value: 'Alice' }] });
+      expect(firstRes.status).toBe(201);
+
+      const secondRes = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .send({ answers: [{ questionId: q._id, value: 'Bob' }] });
+      expect(secondRes.status).toBe(403);
+      expect(secondRes.body.code).toBe('FORM_MAX_RESPONSES_REACHED');
+    });
+
+    it('M13.1: enforces maxResponses=1 under concurrent submissions and preserves idempotent retry', async () => {
+      const owner = await User.create({
+        name: 'M13.1 Conc Owner',
+        email: `m13-1-conc-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'Concurrent Limit Form',
+        status: 'published',
+        settings: { maxResponses: 1, notifyOnSubmission: false }
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Name',
+        order: 0
+      });
+
+      const [r1, r2] = await Promise.all([
+        request(app)
+          .post(`/api/responses/${form._id}`)
+          .set('Idempotency-Key', 'key-1')
+          .send({ answers: [{ questionId: q._id, value: 'User 1' }] }),
+        request(app)
+          .post(`/api/responses/${form._id}`)
+          .set('Idempotency-Key', 'key-2')
+          .send({ answers: [{ questionId: q._id, value: 'User 2' }] })
+      ]);
+
+      const statuses = [r1.status, r2.status].sort();
+      expect(statuses).toEqual([201, 403]);
+      const rejected = r1.status === 403 ? r1 : r2;
+      expect(rejected.body.code).toBe('FORM_MAX_RESPONSES_REACHED');
+
+      const committedCount = await Response.countDocuments({
+        formId: form._id,
+        commitStatus: { $ne: 'pending' }
+      });
+      expect(committedCount).toBe(1);
+
+      const updatedForm = await Form.findById(form._id);
+      expect(updatedForm.activeSubmissions).toBe(0);
+
+      // Idempotent retry of the winning key succeeds with 200 without exceeding maxResponses
+      const winningKey = r1.status === 201 ? 'key-1' : 'key-2';
+      const winningVal = r1.status === 201 ? 'User 1' : 'User 2';
+      const retryRes = await request(app)
+        .post(`/api/responses/${form._id}`)
+        .set('Idempotency-Key', winningKey)
+        .send({ answers: [{ questionId: q._id, value: winningVal }] });
+      expect(retryRes.status).toBe(200);
+      expect(
+        await Response.countDocuments({ formId: form._id, commitStatus: { $ne: 'pending' } })
+      ).toBe(1);
+    });
+  });
+
+  describe('M15 Bulk Response Deletion (POST /api/responses/:formId/bulk-delete)', () => {
+    it('rejects empty, non-array, oversized (>50), and invalid ObjectId payloads with 400', async () => {
+      const owner = await User.create({
+        name: 'M15 Bulk Owner',
+        email: `m15-bulk-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'Bulk Form',
+        status: 'published'
+      });
+
+      const emptyRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: [] });
+      expect(emptyRes.status).toBe(400);
+
+      const nonArrayRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: 'not-an-array' });
+      expect(nonArrayRes.status).toBe(400);
+
+      const oversizedIds = Array.from({ length: 51 }, () =>
+        new mongoose.Types.ObjectId().toString()
+      );
+      const oversizedRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: oversizedIds });
+      expect(oversizedRes.status).toBe(400);
+
+      const invalidIdRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: ['bad-id'] });
+      expect(invalidIdRes.status).toBe(400);
+    });
+
+    it('enforces ownership (403), scopes deletion to formId, and deletes matched responses', async () => {
+      const owner = await User.create({
+        name: 'M15 Owner 2',
+        email: `m15-owner2-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const otherUser = await User.create({
+        name: 'M15 Other',
+        email: `m15-other-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const ownerToken = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const otherToken = jwt.sign({ id: otherUser._id }, process.env.JWT_SECRET || 'secret');
+
+      const formA = await Form.create({ ownerId: owner._id, title: 'Form A', status: 'published' });
+      const formB = await Form.create({ ownerId: owner._id, title: 'Form B', status: 'published' });
+      const qA = await Question.create({
+        formId: formA._id,
+        type: 'short_text',
+        label: 'Name',
+        order: 0
+      });
+      const qB = await Question.create({
+        formId: formB._id,
+        type: 'short_text',
+        label: 'Name',
+        order: 0
+      });
+
+      const rA1 = await Response.create({
+        formId: formA._id,
+        answers: [{ questionId: qA._id, value: 'Alice' }]
+      });
+      const rA2 = await Response.create({
+        formId: formA._id,
+        answers: [{ questionId: qA._id, value: 'Bob' }]
+      });
+      const rB1 = await Response.create({
+        formId: formB._id,
+        answers: [{ questionId: qB._id, value: 'Charlie' }]
+      });
+
+      const forbiddenRes = await request(app)
+        .post(`/api/responses/${formA._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${otherToken}`)
+        .send({ responseIds: [rA1._id.toString()] });
+      expect(forbiddenRes.status).toBe(403);
+
+      const bulkRes = await request(app)
+        .post(`/api/responses/${formA._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ responseIds: [rA1._id.toString(), rA2._id.toString(), rB1._id.toString()] });
+      expect(bulkRes.status).toBe(200);
+      expect(bulkRes.body.success).toBe(true);
+      expect(bulkRes.body.data.deletedCount).toBe(2);
+
+      expect(await Response.countDocuments({ formId: formA._id })).toBe(0);
+      expect(await Response.countDocuments({ formId: formB._id })).toBe(1);
+    });
+
+    it('rejects non-object body and unknown keys with 400, and dispatches storage cleanup with journal: false', async () => {
+      const owner = await User.create({
+        name: 'M15.1 Owner',
+        email: `m151-owner-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'File Bulk Form',
+        status: 'published'
+      });
+      const q = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'Upload',
+        order: 0
+      });
+      const resp = await Response.create({
+        formId: form._id,
+        answers: [
+          { questionId: q._id, value: { key: `forms/${form._id}/doc.pdf`, filename: 'doc.pdf' } }
+        ]
+      });
+
+      const unknownKeyRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: [resp._id.toString()], extra: 'bad' });
+      expect(unknownKeyRes.status).toBe(400);
+
+      const deleteSpy = vi.spyOn(storageService, 'deleteFile').mockResolvedValueOnce();
+      const okRes = await request(app)
+        .post(`/api/responses/${form._id}/bulk-delete`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ responseIds: [resp._id.toString()] });
+      expect(okRes.status).toBe(200);
+      expect(deleteSpy).toHaveBeenCalledWith(
+        `forms/${form._id}/doc.pdf`,
+        expect.objectContaining({ formId: form._id.toString(), journal: false })
+      );
+      deleteSpy.mockRestore();
     });
   });
 });

@@ -71,7 +71,10 @@ describe('Suite 5: Publication Identity & Reservation Safety (publicationIdentit
     });
 
     await instanceLeaseService.ensureInstanceSingletonExists();
-    await instanceLeaseService.acquireInstanceLease({ instanceId: 'inst-suite-5', skipHeartbeat: true });
+    await instanceLeaseService.acquireInstanceLease({
+      instanceId: 'inst-suite-5',
+      skipHeartbeat: true
+    });
   });
 
   it('5.1: Pre-generated responseId remains identical across transaction callback retries', async () => {
@@ -89,31 +92,34 @@ describe('Suite 5: Publication Identity & Reservation Safety (publicationIdentit
     let attemptCount = 0;
     const insertedIds = [];
 
-    await withRequiredTransaction(async (session) => {
-      attemptCount++;
-      const docData = {
-        _id: preGeneratedId,
-        formId: form._id,
-        answers: [],
-        payloadHash: 'dummy-hash',
-        commitStatus: 'committed',
-        publicationAttemptId
-      };
+    await withRequiredTransaction(
+      async (session) => {
+        attemptCount++;
+        const docData = {
+          _id: preGeneratedId,
+          formId: form._id,
+          answers: [],
+          payloadHash: 'dummy-hash',
+          commitStatus: 'committed',
+          publicationAttemptId
+        };
 
-      if (attemptCount === 1) {
-        // Record ID on attempt 1, then simulate TransientTransactionError (write conflict)
+        if (attemptCount === 1) {
+          // Record ID on attempt 1, then simulate TransientTransactionError (write conflict)
+          insertedIds.push(docData._id.toString());
+          throw new mongoose.mongo.MongoServerError({
+            message: 'WriteConflict on slot',
+            errorLabels: ['TransientTransactionError']
+          });
+        }
+
+        // Attempt 2: Successful insert
         insertedIds.push(docData._id.toString());
-        throw new mongoose.mongo.MongoServerError({
-          message: 'WriteConflict on slot',
-          errorLabels: ['TransientTransactionError']
-        });
-      }
-
-      // Attempt 2: Successful insert
-      insertedIds.push(docData._id.toString());
-      const [created] = await Response.create([docData], { session });
-      return created;
-    }, { partitionKey: String(form._id) });
+        const [created] = await Response.create([docData], { session });
+        return created;
+      },
+      { partitionKey: String(form._id) }
+    );
 
     expect(attemptCount).toBe(2);
     expect(insertedIds.length).toBe(2);

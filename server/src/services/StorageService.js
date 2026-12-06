@@ -109,12 +109,7 @@ export class HashingByteCounterTransform extends Transform {
  * Bridges source stream, hashing transform, and S3 PutObjectCommand execution.
  * Synchronizes error propagation and abort signals to prevent resource leaks.
  */
-export async function executeStreamUpload({
-  sourceStream,
-  transform,
-  uploadFn,
-  parentSignal
-}) {
+export async function executeStreamUpload({ sourceStream, transform, uploadFn, parentSignal }) {
   const uploadAbortController = new AbortController();
   const linkedSignal = uploadAbortController.signal;
 
@@ -275,195 +270,196 @@ class StorageService {
 
     const existingPermit = options.admissionPermit;
     const hasCallerPermit =
-      existingPermit &&
-      typeof existingPermit.release === 'function' &&
-      !existingPermit.isReleased;
+      existingPermit && typeof existingPermit.release === 'function' && !existingPermit.isReleased;
 
     const executeUpload = async () => {
       return trackStorageOperation(
         async () => {
-        const operationId = options.operationId || crypto.randomUUID();
-        const shouldJournal = options.journal !== false && isJournalingActive();
-        const bucket = resolveBucketName();
-        const maxBytes = options.maxSizeBytes || options.maxUploadFileSize || DEFAULT_MAX_UPLOAD_SIZE;
+          const operationId = options.operationId || crypto.randomUUID();
+          const shouldJournal = options.journal !== false && isJournalingActive();
+          const bucket = resolveBucketName();
+          const maxBytes =
+            options.maxSizeBytes || options.maxUploadFileSize || DEFAULT_MAX_UPLOAD_SIZE;
 
-        const isStream = fileBuffer && typeof fileBuffer.pipe === 'function';
-        let initialPayloadSize = null;
-        let initialPayloadHash = null;
-        let bufferToUpload = null;
-        let streamTransform = null;
+          const isStream = fileBuffer && typeof fileBuffer.pipe === 'function';
+          let initialPayloadSize = null;
+          let initialPayloadHash = null;
+          let bufferToUpload = null;
+          let streamTransform = null;
 
-        if (Buffer.isBuffer(fileBuffer)) {
-          if (fileBuffer.length > maxBytes) {
-            const err = new Error(`File size exceeds maximum limit of ${maxBytes} bytes`);
-            err.code = 'LIMIT_FILE_SIZE';
-            err.status = 413;
-            err.statusCode = 413;
-            throw err;
-          }
-          bufferToUpload = fileBuffer;
-          initialPayloadSize = fileBuffer.length;
-          initialPayloadHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-        } else if (typeof fileBuffer === 'string') {
-          const buf = Buffer.from(fileBuffer, 'utf8');
-          if (buf.length > maxBytes) {
-            const err = new Error(`File size exceeds maximum limit of ${maxBytes} bytes`);
-            err.code = 'LIMIT_FILE_SIZE';
-            err.status = 413;
-            err.statusCode = 413;
-            throw err;
-          }
-          bufferToUpload = buf;
-          initialPayloadSize = buf.length;
-          initialPayloadHash = crypto.createHash('sha256').update(buf).digest('hex');
-        } else if (isStream) {
-          streamTransform = new HashingByteCounterTransform({ maxBytes });
-        } else {
-          throw new TypeError('Invalid file payload: Expected Buffer, Stream, or String');
-        }
-
-        if (shouldJournal) {
-          // Step 1: Persist write-ahead journal record outside business session
-          await StorageJournal.create(
-            [
-              {
-                operationId,
-                type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
-                bucket,
-                destinationKey: path,
-                formId: options.formId || null,
-                reservationLeaseId: options.reservationLeaseId || null,
-                status: STORAGE_JOURNAL_STATUS.DISPATCHED,
-                payloadSize: initialPayloadSize,
-                payloadHash: initialPayloadHash,
-                mimeType,
-                quarantinedUntil: null
-              }
-            ],
-            { session: null }
-          );
-        }
-
-        let s3Result;
-        try {
-          // Step 2: Dispatch remote S3 command with bounded timeout & metadata
-          const s3Options = {
-            ...options,
-            metadata: {
-              'operation-id': operationId,
-              ...(initialPayloadHash ? { 'payload-hash': initialPayloadHash } : {})
-            },
-            returnMetadata: true
-          };
-
-          if (isStream) {
-            s3Result = await executeStreamUpload({
-              sourceStream: fileBuffer,
-              transform: streamTransform,
-              uploadFn: (streamPayload, linkedSignal) =>
-                s3Provider.uploadFile(streamPayload, path, mimeType, {
-                  ...s3Options,
-                  abortSignal: linkedSignal
-                }),
-              parentSignal: options.abortSignal || options.signal
-            });
+          if (Buffer.isBuffer(fileBuffer)) {
+            if (fileBuffer.length > maxBytes) {
+              const err = new Error(`File size exceeds maximum limit of ${maxBytes} bytes`);
+              err.code = 'LIMIT_FILE_SIZE';
+              err.status = 413;
+              err.statusCode = 413;
+              throw err;
+            }
+            bufferToUpload = fileBuffer;
+            initialPayloadSize = fileBuffer.length;
+            initialPayloadHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+          } else if (typeof fileBuffer === 'string') {
+            const buf = Buffer.from(fileBuffer, 'utf8');
+            if (buf.length > maxBytes) {
+              const err = new Error(`File size exceeds maximum limit of ${maxBytes} bytes`);
+              err.code = 'LIMIT_FILE_SIZE';
+              err.status = 413;
+              err.statusCode = 413;
+              throw err;
+            }
+            bufferToUpload = buf;
+            initialPayloadSize = buf.length;
+            initialPayloadHash = crypto.createHash('sha256').update(buf).digest('hex');
+          } else if (isStream) {
+            streamTransform = new HashingByteCounterTransform({ maxBytes });
           } else {
-            s3Result = await s3Provider.uploadFile(bufferToUpload, path, mimeType, s3Options);
+            throw new TypeError('Invalid file payload: Expected Buffer, Stream, or String');
           }
-        } catch (err) {
-          // Step 3: Handle ambiguous outcome (never treat abort as proof of non-write)
+
           if (shouldJournal) {
-            const quarantineMs = options.quarantineMs || 40000;
-            const quarantinedUntil = new Date(Date.now() + quarantineMs);
+            // Step 1: Persist write-ahead journal record outside business session
+            await StorageJournal.create(
+              [
+                {
+                  operationId,
+                  type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+                  bucket,
+                  destinationKey: path,
+                  formId: options.formId || null,
+                  reservationLeaseId: options.reservationLeaseId || null,
+                  status: STORAGE_JOURNAL_STATUS.DISPATCHED,
+                  payloadSize: initialPayloadSize,
+                  payloadHash: initialPayloadHash,
+                  mimeType,
+                  quarantinedUntil: null
+                }
+              ],
+              { session: null }
+            );
+          }
+
+          let s3Result;
+          try {
+            // Step 2: Dispatch remote S3 command with bounded timeout & metadata
+            const s3Options = {
+              ...options,
+              metadata: {
+                'operation-id': operationId,
+                ...(initialPayloadHash ? { 'payload-hash': initialPayloadHash } : {})
+              },
+              returnMetadata: true
+            };
+
+            if (isStream) {
+              s3Result = await executeStreamUpload({
+                sourceStream: fileBuffer,
+                transform: streamTransform,
+                uploadFn: (streamPayload, linkedSignal) =>
+                  s3Provider.uploadFile(streamPayload, path, mimeType, {
+                    ...s3Options,
+                    abortSignal: linkedSignal
+                  }),
+                parentSignal: options.abortSignal || options.signal
+              });
+            } else {
+              s3Result = await s3Provider.uploadFile(bufferToUpload, path, mimeType, s3Options);
+            }
+          } catch (err) {
+            // Step 3: Handle ambiguous outcome (never treat abort as proof of non-write)
+            if (shouldJournal) {
+              const quarantineMs = options.quarantineMs || 40000;
+              const quarantinedUntil = new Date(Date.now() + quarantineMs);
+              try {
+                await StorageJournal.updateOne(
+                  { operationId },
+                  {
+                    $set: {
+                      status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
+                      quarantinedUntil,
+                      errorDetails: `${err.name || 'Error'}: ${err.message}`
+                    }
+                  }
+                );
+              } catch (journalErr) {
+                logger.error('storage.journal_update_ambiguous_failed', {
+                  operationId,
+                  error: journalErr.message
+                });
+              }
+            }
+            throw err;
+          }
+
+          const etag = typeof s3Result === 'object' && s3Result !== null ? s3Result.etag : null;
+          const returnKey =
+            typeof s3Result === 'object' && s3Result !== null
+              ? s3Result.key || s3Result.Key || path
+              : s3Result || path;
+
+          const finalPayloadSize = isStream ? streamTransform.payloadSize : initialPayloadSize;
+          const finalPayloadHash = isStream ? streamTransform.payloadHash : initialPayloadHash;
+
+          // Step 4: Optional post-write object verification
+          if (options.verifyObject) {
+            const head = await s3Provider.headObject(path, {
+              timeoutMs: options.timeoutMs,
+              signal: options.signal || options.abortSignal
+            });
+            if (!head || head.contentLength !== finalPayloadSize) {
+              const verifyErr = new Error(
+                `Object size verification failed: expected ${finalPayloadSize}, got ${head?.contentLength}`
+              );
+              if (shouldJournal) {
+                await StorageJournal.updateOne(
+                  { operationId },
+                  {
+                    $set: {
+                      status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
+                      quarantinedUntil: new Date(Date.now() + 40000),
+                      errorDetails: verifyErr.message
+                    }
+                  }
+                );
+              }
+              throw verifyErr;
+            }
+          }
+
+          // Step 5: Mark confirmed upon verified remote completion
+          if (shouldJournal) {
             try {
               await StorageJournal.updateOne(
                 { operationId },
                 {
                   $set: {
-                    status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
-                    quarantinedUntil,
-                    errorDetails: `${err.name || 'Error'}: ${err.message}`
+                    status: STORAGE_JOURNAL_STATUS.CONFIRMED,
+                    etag: etag || null,
+                    payloadSize: finalPayloadSize,
+                    payloadHash: finalPayloadHash
                   }
                 }
               );
             } catch (journalErr) {
-              logger.error('storage.journal_update_ambiguous_failed', {
+              logger.warn('storage.journal_update_confirmed_failed', {
                 operationId,
                 error: journalErr.message
               });
             }
           }
-          throw err;
-        }
 
-        const etag = typeof s3Result === 'object' && s3Result !== null ? s3Result.etag : null;
-        const returnKey =
-          typeof s3Result === 'object' && s3Result !== null ? (s3Result.key || s3Result.Key || path) : s3Result || path;
-
-        const finalPayloadSize = isStream ? streamTransform.payloadSize : initialPayloadSize;
-        const finalPayloadHash = isStream ? streamTransform.payloadHash : initialPayloadHash;
-
-        // Step 4: Optional post-write object verification
-        if (options.verifyObject) {
-          const head = await s3Provider.headObject(path, {
-            timeoutMs: options.timeoutMs,
-            signal: options.signal || options.abortSignal
-          });
-          if (!head || head.contentLength !== finalPayloadSize) {
-            const verifyErr = new Error(
-              `Object size verification failed: expected ${finalPayloadSize}, got ${head?.contentLength}`
-            );
-            if (shouldJournal) {
-              await StorageJournal.updateOne(
-                { operationId },
-                {
-                  $set: {
-                    status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
-                    quarantinedUntil: new Date(Date.now() + 40000),
-                    errorDetails: verifyErr.message
-                  }
-                }
-              );
-            }
-            throw verifyErr;
+          if (options.returnMetadata) {
+            return {
+              key: returnKey,
+              payloadSize: finalPayloadSize,
+              payloadHash: finalPayloadHash,
+              etag: etag || null
+            };
           }
-        }
 
-        // Step 5: Mark confirmed upon verified remote completion
-        if (shouldJournal) {
-          try {
-            await StorageJournal.updateOne(
-              { operationId },
-              {
-                $set: {
-                  status: STORAGE_JOURNAL_STATUS.CONFIRMED,
-                  etag: etag || null,
-                  payloadSize: finalPayloadSize,
-                  payloadHash: finalPayloadHash
-                }
-              }
-            );
-          } catch (journalErr) {
-            logger.warn('storage.journal_update_confirmed_failed', {
-              operationId,
-              error: journalErr.message
-            });
-          }
-        }
-
-        if (options.returnMetadata) {
-          return {
-            key: returnKey,
-            payloadSize: finalPayloadSize,
-            payloadHash: finalPayloadHash,
-            etag: etag || null
-          };
-        }
-
-        return returnKey;
-      },
-      { name: 'StorageService.uploadFile', destinationKey: path }
-    );
+          return returnKey;
+        },
+        { name: 'StorageService.uploadFile', destinationKey: path }
+      );
     };
 
     if (hasCallerPermit) {

@@ -121,9 +121,12 @@ describe('Standalone MongoDB Fail-Closed Enforcement (No Fallback)', () => {
 
     let callbackExecuted = false;
     await expect(
-      withRequiredTransaction(async () => {
-        callbackExecuted = true;
-      }, { partitionKey: 'test-standalone-key' })
+      withRequiredTransaction(
+        async () => {
+          callbackExecuted = true;
+        },
+        { partitionKey: 'test-standalone-key' }
+      )
     ).rejects.toThrow(/replica[- ]set/i);
     expect(callbackExecuted).toBe(false);
   });

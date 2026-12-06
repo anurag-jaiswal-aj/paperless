@@ -60,10 +60,7 @@ export class PrefixSweepService {
   async getCheckpoint(prefix) {
     if (!mongoose.connection?.db) return { passNumber: 1 };
     const coll = mongoose.connection.db.collection('sweep_checkpoints');
-    const doc = await coll.findOne(
-      { _id: prefix },
-      { readPreference: 'primary' }
-    );
+    const doc = await coll.findOne({ _id: prefix }, { readPreference: 'primary' });
     return doc || { passNumber: 1, continuationToken: null, lastScannedKey: null };
   }
 
@@ -134,7 +131,9 @@ export class PrefixSweepService {
           STORAGE_JOURNAL_STATUS.COMMITTED
         ]
       }
-    }).setOptions(readOpts).lean();
+    })
+      .setOptions(readOpts)
+      .lean();
 
     if (journalOp) {
       if (journalOp.status === STORAGE_JOURNAL_STATUS.COMMITTED) {

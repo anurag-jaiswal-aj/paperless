@@ -238,10 +238,7 @@ describe('Phase 4.4 Workstream 2D.1J & 2D.1K.7: Durable Datastore Drain Verifica
     expect(res.diagnostics.activeWorkers).toBe(1);
 
     // Transition worker to STOPPED
-    await AppWorker.updateOne(
-      { _id: 'storage_reconciliation' },
-      { $set: { status: 'STOPPED' } }
-    );
+    await AppWorker.updateOne({ _id: 'storage_reconciliation' }, { $set: { status: 'STOPPED' } });
 
     const cleanRes = await quiescenceService.checkDurableDatastoreDrain();
     expect(cleanRes.isDrained).toBe(true);
@@ -555,10 +552,12 @@ describe('Phase 4.4 Workstream 2D.1J & 2D.1K.7: Durable Datastore Drain Verifica
     // User commits response referencing key
     await Response.create({
       formId: new mongoose.Types.ObjectId(),
-      answers: [{
-        questionId: new mongoose.Types.ObjectId(),
-        value: { key: destinationKey }
-      }],
+      answers: [
+        {
+          questionId: new mongoose.Types.ObjectId(),
+          value: { key: destinationKey }
+        }
+      ],
       commitStatus: 'committed'
     });
 

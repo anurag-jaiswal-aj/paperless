@@ -1,6 +1,6 @@
 services:
   mongo:
-    image: mongo:7.0
+    image: mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--setParameter", "transactionLifetimeLimitSeconds=15"]
     restart: unless-stopped
     security_opt:
@@ -43,14 +43,14 @@ services:
       start_period: 15s
 
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
     restart: unless-stopped
     command: server /data --console-address :9001
     security_opt:
       - no-new-privileges:true
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID:-minio_admin}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY:-minio_password}
+      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set}
+      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set}
     volumes:
       - minio_data:/data
     networks:
@@ -66,7 +66,7 @@ services:
       start_period: 5s
 
   minio-init:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
     restart: "no"
     depends_on:
       minio:
@@ -81,8 +81,8 @@ services:
       /usr/bin/mc mb --ignore-existing local/$$S3_BUCKET
       "
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID:-minio_admin}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY:-minio_password}
+      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set}
+      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set}
       - S3_BUCKET=${S3_BUCKET:-paperless}
     networks:
       - backend-network
@@ -136,12 +136,13 @@ services:
       - FRONTEND_URL=${FRONTEND_URL}
       - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-${FRONTEND_URL}}
       - TRUST_PROXY=${TRUST_PROXY:-1}
-      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:-paperless_internal_ingress_secret_default}
+      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:?PAPERLESS_INGRESS_SECRET must be set}
       - S3_ENDPOINT=${S3_ENDPOINT:-http://minio:9000}
       - S3_REGION=${S3_REGION:-us-east-1}
       - S3_BUCKET=${S3_BUCKET:-paperless}
-      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-minio_admin}
-      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-minio_password}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set}
+      - WEBHOOK_ENCRYPTION_KEY=${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY must be set}
       - MAX_FILE_SIZE=${MAX_FILE_SIZE:-5242880}
       - UPLOAD_ADMISSION_MAX_CONCURRENT=${UPLOAD_ADMISSION_MAX_CONCURRENT:-10}
       - UPLOAD_ADMISSION_MAX_QUEUE_SIZE=${UPLOAD_ADMISSION_MAX_QUEUE_SIZE:-50}
@@ -176,7 +177,7 @@ services:
       server:
         condition: service_healthy
     environment:
-      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:-paperless_internal_ingress_secret_default}
+      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:?PAPERLESS_INGRESS_SECRET must be set}
     security_opt:
       - no-new-privileges:true
     healthcheck:
@@ -202,6 +203,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      server:
+        condition: service_healthy
     user: "10001:10001"
     read_only: true
     tmpfs:
@@ -216,14 +219,24 @@ services:
           cpus: '0.50'
           memory: 512M
     environment:
-      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:-paperless_internal_ingress_secret_default}
+      - API_BASE_URL=http://server:5000
+      - PAPERLESS_INGRESS_SECRET=${PAPERLESS_INGRESS_SECRET:?PAPERLESS_INGRESS_SECRET must be set}
       - BACKUP_INTERNAL_TOKEN=${BACKUP_INTERNAL_TOKEN:-}
       - MONGO_URI=${MONGO_URI:-mongodb://mongo:27017/paperless?replicaSet=rs0}
       - S3_ENDPOINT=${S3_ENDPOINT:-http://minio:9000}
       - S3_REGION=${S3_REGION:-us-east-1}
       - S3_BUCKET=${S3_BUCKET:-paperless}
-      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-minio_admin}
-      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-minio_password}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set}
+      - WEBHOOK_ENCRYPTION_KEY=${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY must be set}
+      - MINIO_ALIAS=${MINIO_ALIAS:-paperless}
+      - MINIO_BUCKET=${S3_BUCKET:?S3_BUCKET must be set}
+      - MC_CONFIG_DIR=/tmp/mc-config
+      - REMOTE_MINIO_ALIAS=${REMOTE_MINIO_ALIAS:+remoteminio}
+      - REMOTE_MINIO_BUCKET=${REMOTE_MINIO_BUCKET:-}
+      - REMOTE_S3_REGION=${REMOTE_S3_REGION:-us-east-1}
+      - MC_HOST_remoteminio=${MC_HOST_remoteminio:-}
+      - BACKUP_DIR=/backup/spool
       - INITIAL_LEASE_MS=${INITIAL_LEASE_MS:-60000}
       - HEARTBEAT_INTERVAL_MS=${HEARTBEAT_INTERVAL_MS:-10000}
       - HEARTBEAT_EXTEND_MS=${HEARTBEAT_EXTEND_MS:-30000}

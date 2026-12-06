@@ -21,7 +21,8 @@ import {
 } from './workerCoordinationService.js';
 import { getInstanceId } from './instanceLeaseService.js';
 
-export const RECONCILIATION_ROLE = APP_WORKER_ROLE.STORAGE_RECONCILIATION || 'storage_reconciliation';
+export const RECONCILIATION_ROLE =
+  APP_WORKER_ROLE.STORAGE_RECONCILIATION || 'storage_reconciliation';
 export const DEFAULT_RECONCILIATION_INTERVAL_MS = 30000; // 30 seconds
 export const DEFAULT_RECONCILIATION_LEASE_TTL_MS = 30000; // 30 seconds
 export const DEFAULT_RECONCILIATION_HEARTBEAT_INTERVAL_MS = 10000; // 10 seconds
@@ -145,7 +146,11 @@ export class ReconciliationScheduler {
         this.state = SCHEDULER_STATE.ACTIVE;
         this.metrics.startedAt = new Date();
         this.localMonotonicDeadlineMs = performance.now() + this.leaseTtlMs;
-        if (this.reconciler && typeof this.reconciler === 'object' && this.reconciler.workerId !== this.workerId) {
+        if (
+          this.reconciler &&
+          typeof this.reconciler === 'object' &&
+          this.reconciler.workerId !== this.workerId
+        ) {
           this.reconciler.workerId = this.workerId;
         }
 
@@ -470,7 +475,9 @@ export class ReconciliationScheduler {
     let timedOut = false;
     if (this.isRunningBatch && this.activeBatchPromise) {
       try {
-        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), timeoutMs));
+        const timeoutPromise = new Promise((resolve) =>
+          setTimeout(() => resolve('TIMEOUT'), timeoutMs)
+        );
         const result = await Promise.race([
           this.activeBatchPromise.then(() => 'DONE').catch(() => 'DONE'),
           timeoutPromise

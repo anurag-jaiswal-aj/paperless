@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import User from '../models/user.js';
+import { ensurePersonalWorkspaceForUser } from '../services/personalWorkspaceService.js';
 import EmailService from '../services/EmailService.js';
 import { validatePassword } from '../utils/passwordPolicy.js';
 import { TaskState } from '../utils/CoordinatorTask.js';
@@ -334,6 +335,7 @@ export const register = async (req, res, next) => {
           ],
           { session }
         );
+        await ensurePersonalWorkspaceForUser(createdUser, { session });
         return createdUser;
       },
       { partitionKey: normalizedEmail }

@@ -1,9 +1,23 @@
 import { createSlice } from '@reduxjs/toolkit';
 
-// Load user from localStorage
-const userFromStorage = localStorage.getItem('user')
-  ? JSON.parse(localStorage.getItem('user'))
-  : null;
+// Load user from localStorage safely
+export const loadUserFromStorage = () => {
+  try {
+    const raw = localStorage.getItem('user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    try {
+      localStorage.removeItem('user');
+    } catch {
+      // ignore storage removal errors
+    }
+    return null;
+  }
+};
+
+const userFromStorage = loadUserFromStorage();
 
 const initialState = {
   user: userFromStorage,
@@ -50,12 +64,6 @@ const authSlice = createSlice({
   }
 });
 
-export const {
-  loginStart,
-  loginSuccess,
-  loginFailure,
-  logout,
-  clearError
-} = authSlice.actions;
+export const { loginStart, loginSuccess, loginFailure, logout, clearError } = authSlice.actions;
 
 export default authSlice.reducer;

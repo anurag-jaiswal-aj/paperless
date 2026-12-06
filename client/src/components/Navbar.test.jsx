@@ -19,18 +19,20 @@ vi.mock('../utils/api', () => ({
 }));
 
 beforeAll(() => {
-  window.matchMedia = window.matchMedia || function (query) {
-    return {
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn()
+  window.matchMedia =
+    window.matchMedia ||
+    function (query) {
+      return {
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      };
     };
-  };
 
   global.IntersectionObserver = class {
     observe() {}
@@ -165,15 +167,18 @@ describe('Navbar Component', () => {
       expect(productLink.getAttribute('href')).not.toBe('/#product');
       expect(intelligenceLink.getAttribute('href')).not.toBe('/#intelligence');
 
-      // Documentation label is displayed
-      expect(screen.getByText('Documentation')).toBeTruthy();
+      // Dead Documentation span was removed
+      expect(screen.queryByText('Documentation')).toBeNull();
     });
 
     it('renders authenticated navigation controls when logged in on landing page', () => {
-      renderNavbar({
-        isAuthenticated: true,
-        user: { id: 'u1', name: 'Alice Smith' }
-      }, '/');
+      renderNavbar(
+        {
+          isAuthenticated: true,
+          user: { id: 'u1', name: 'Alice Smith' }
+        },
+        '/'
+      );
 
       expect(screen.getByRole('link', { name: 'Dashboard' })).toBeTruthy();
       expect(screen.getByRole('button', { name: /logout/i })).toBeTruthy();

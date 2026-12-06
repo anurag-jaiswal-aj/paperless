@@ -1,16 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
-import BackupLease, {
-  BACKUP_LEASE_STATUS
-} from '../models/backupLease.js';
+import BackupLease, { BACKUP_LEASE_STATUS } from '../models/backupLease.js';
 import * as quiescenceService from '../services/quiescenceService.js';
-import {
-  shouldPauseWorker,
-  resetWorkerTasks
-} from '../services/workerCoordinationService.js';
-import {
-  resetInFlightMutations,
-  setQuiescenceService
-} from '../middleware/quiescenceGate.js';
+import { shouldPauseWorker, resetWorkerTasks } from '../services/workerCoordinationService.js';
+import { resetInFlightMutations, setQuiescenceService } from '../middleware/quiescenceGate.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
 
 describe('Phase 4.4 Workstream 2D.1C: Suspend-Aware Timing & Uptime Guard Test Suite', () => {
@@ -80,14 +72,14 @@ describe('Phase 4.4 Workstream 2D.1C: Suspend-Aware Timing & Uptime Guard Test S
     // 3. Verify on wake: isMonotonicWatchdogExpired is immediately true
     expect(quiescenceService.isMonotonicWatchdogExpired(acquireRes.leaseId)).toBe(true);
 
-    // 4. Verify getStatus reports isExpired: true and status: NORMAL
+    // 4. Verify getStatus reports isExpired: true and status: RECOVERY_REQUIRED
     const status = await quiescenceService.getStatus();
     expect(status.isExpired).toBe(true);
-    expect(status.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+    expect(status.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-    // 5. Worker checking shouldPauseWorker sees false because lease expired fail-closed
+    // 5. Worker checking shouldPauseWorker sees true because RECOVERY_REQUIRED fails closed
     const workerPaused = await shouldPauseWorker();
-    expect(workerPaused).toBe(false);
+    expect(workerPaused).toBe(true);
   });
 
   it('TS-SUSP-02: Suspend-aware uptime guard expires lease even if monotonic clock was paused and wall-clock is skewed', async () => {

@@ -1,0 +1,9 @@
+{
+  "name": "paperless-backup",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1146.0"
+  }
+}

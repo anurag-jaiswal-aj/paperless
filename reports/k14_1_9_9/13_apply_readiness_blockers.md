@@ -1,0 +1,3 @@
+# 13 — Apply Readiness Blockers
+
+`BLOCKED — NOT AUTHORIZED IN THIS MILESTONE`

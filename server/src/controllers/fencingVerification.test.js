@@ -29,7 +29,13 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
   let replSet;
 
   beforeAll(async () => {
-    replSet = await startReplSet([InstanceLease, InstanceLeaseSlot, Form, User, SubmissionReservation]);
+    replSet = await startReplSet([
+      InstanceLease,
+      InstanceLeaseSlot,
+      Form,
+      User,
+      SubmissionReservation
+    ]);
   });
 
   afterAll(async () => {
@@ -84,15 +90,18 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
     const initialEpoch = initialSlot.fenceEpoch || 0;
 
     // 2. Execute a transaction via withRequiredTransaction
-    const createdForm = await withRequiredTransaction(async (session) => {
-      const form = new Form({
-        title: 'Fenced Form Test',
-        ownerId: new mongoose.Types.ObjectId(),
-        status: 'draft'
-      });
-      await form.save({ session });
-      return form;
-    }, { partitionKey });
+    const createdForm = await withRequiredTransaction(
+      async (session) => {
+        const form = new Form({
+          title: 'Fenced Form Test',
+          ownerId: new mongoose.Types.ObjectId(),
+          status: 'draft'
+        });
+        await form.save({ session });
+        return form;
+      },
+      { partitionKey }
+    );
 
     expect(createdForm).toBeDefined();
     expect(createdForm.title).toBe('Fenced Form Test');
@@ -125,20 +134,23 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
     const takeoverDoneDeferred = createDeferred();
 
     // 2. Start in-flight transaction on Leader A
-    const txPromise = withRequiredTransaction(async (session) => {
-      const form = new Form({
-        title: 'Zombie In-Flight Form',
-        ownerId: new mongoose.Types.ObjectId(),
-        status: 'draft'
-      });
-      await form.save({ session });
+    const txPromise = withRequiredTransaction(
+      async (session) => {
+        const form = new Form({
+          title: 'Zombie In-Flight Form',
+          ownerId: new mongoose.Types.ObjectId(),
+          status: 'draft'
+        });
+        await form.save({ session });
 
-      // Signal that write occurred
-      txStartedDeferred.resolve();
+        // Signal that write occurred
+        txStartedDeferred.resolve();
 
-      // Await Standby Takeover completion
-      await takeoverDoneDeferred.promise;
-    }, { partitionKey });
+        // Await Standby Takeover completion
+        await takeoverDoneDeferred.promise;
+      },
+      { partitionKey }
+    );
 
     // Wait until Leader A has executed uncommitted write
     await txStartedDeferred.promise;
@@ -349,13 +361,16 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
       }
     }
 
-    const txPromise = withRequiredTransaction(async (session) => {
-      const form = new Form({
-        title: 'Corrupted Slot Pool Form',
-        ownerId: new mongoose.Types.ObjectId()
-      });
-      await form.save({ session });
-    }, { partitionKey: targetKey });
+    const txPromise = withRequiredTransaction(
+      async (session) => {
+        const form = new Form({
+          title: 'Corrupted Slot Pool Form',
+          ownerId: new mongoose.Types.ObjectId()
+        });
+        await form.save({ session });
+      },
+      { partitionKey: targetKey }
+    );
 
     // verifyTransactionalFence must fail closed on matchedCount !== 1
     await expect(txPromise).rejects.toThrow(/InstanceFencedError|slot_4 no longer held/i);
@@ -431,13 +446,16 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
     let attemptCount = 0;
 
     const originalVerifyFence = instanceLeaseService.verifyTransactionalFence;
-    const fenceSpy = vi.spyOn(instanceLeaseService, 'verifyTransactionalFence')
+    const fenceSpy = vi
+      .spyOn(instanceLeaseService, 'verifyTransactionalFence')
       .mockImplementation(async (session, options) => {
         capturedSlotIds.push(options?.slotId);
         attemptCount++;
         if (attemptCount === 1) {
           // Inject transient conflict on attempt 1 using authentic MongoServerError
-          const transientError = new MongoServerError({ message: 'Simulated transient write conflict' });
+          const transientError = new MongoServerError({
+            message: 'Simulated transient write conflict'
+          });
           transientError.addErrorLabel('TransientTransactionError');
           throw transientError;
         }
@@ -477,7 +495,9 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
 
     // Force fence failure during registration transaction to verify rollback
     vi.spyOn(instanceLeaseService, 'verifyTransactionalFence').mockRejectedValueOnce(
-      new instanceLeaseService.InstanceFencedError('Datastore transactional fence failed: simulated registration abort')
+      new instanceLeaseService.InstanceFencedError(
+        'Datastore transactional fence failed: simulated registration abort'
+      )
     );
 
     const reqReg = {
@@ -493,7 +513,9 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
       cookie: vi.fn().mockReturnThis()
     };
     let regError = null;
-    const nextReg = (err) => { regError = err; };
+    const nextReg = (err) => {
+      regError = err;
+    };
 
     await register(reqReg, resReg, nextReg);
 
@@ -521,17 +543,20 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
     let formId;
     const startTime = Date.now();
 
-    const txPromise = withRequiredTransaction(async (session) => {
-      const form = new Form({
-        title: 'Failed Fence Rollback Form',
-        ownerId: new mongoose.Types.ObjectId()
-      });
-      await form.save({ session });
-      formId = form._id;
+    const txPromise = withRequiredTransaction(
+      async (session) => {
+        const form = new Form({
+          title: 'Failed Fence Rollback Form',
+          ownerId: new mongoose.Types.ObjectId()
+        });
+        await form.save({ session });
+        formId = form._id;
 
-      // Simulate leader loss during transaction execution
-      instanceLeaseService.markFencedForTesting();
-    }, { partitionKey: 'test-fencing-rollback' });
+        // Simulate leader loss during transaction execution
+        instanceLeaseService.markFencedForTesting();
+      },
+      { partitionKey: 'test-fencing-rollback' }
+    );
 
     await expect(txPromise).rejects.toThrow(instanceLeaseService.InstanceFencedError);
     const duration = Date.now() - startTime;
@@ -558,7 +583,8 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
       password: 'Password123!'
     });
 
-    const sendEmailSpy = vi.spyOn(EmailService.prototype, 'sendEmail')
+    const sendEmailSpy = vi
+      .spyOn(EmailService.prototype, 'sendEmail')
       .mockResolvedValue({ id: 'msg-123' });
 
     // Simulate a transient write conflict on attempt 1 of the transaction
@@ -567,7 +593,9 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
     const findSpy = vi.spyOn(User, 'findByIdAndUpdate').mockImplementation(function (...args) {
       attempt++;
       if (attempt === 1) {
-        const conflict = new MongoServerError({ message: 'Transient write conflict in auth update' });
+        const conflict = new MongoServerError({
+          message: 'Transient write conflict in auth update'
+        });
         conflict.addErrorLabel('TransientTransactionError');
         throw conflict;
       }
@@ -613,7 +641,9 @@ describe('Phase 4.4 Workstream 2D.1K.3: 16-Slot Transactional Fencing & Auth Ver
 
     // Inject failure during InstanceLeaseSlot.updateMany inside takeover transaction
     const origUpdateMany = InstanceLeaseSlot.updateMany.bind(InstanceLeaseSlot);
-    const slotUpdateSpy = vi.spyOn(InstanceLeaseSlot, 'updateMany').mockImplementation(function (...args) {
+    const slotUpdateSpy = vi.spyOn(InstanceLeaseSlot, 'updateMany').mockImplementation(function (
+      ...args
+    ) {
       if (args[2]?.session) {
         throw new Error('Simulated network disconnect during slot update');
       }

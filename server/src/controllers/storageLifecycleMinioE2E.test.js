@@ -36,9 +36,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import {
-  PutObjectCommand
-} from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 
 import Form from '../models/form.js';
 import Response from '../models/response.js';
@@ -229,47 +227,50 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       // 6. Execute multi-document WiredTiger replica-set transaction:
       //    Insert Response, finalize reservation, commit StorageJournal
       let createdResponseId;
-      await withRequiredTransaction(async (session) => {
-        const txNow = new Date();
+      await withRequiredTransaction(
+        async (session) => {
+          const txNow = new Date();
 
-        // Step A: Insert Response document
-        const [responseDoc] = await Response.create(
-          [
-            {
-              formId,
-              answers: [
-                {
-                  questionId: new mongoose.Types.ObjectId(),
-                  value: {
-                    key: destinationKey,
-                    mimeType: 'application/pdf',
-                    size: PDF_BINARY_PAYLOAD.length
+          // Step A: Insert Response document
+          const [responseDoc] = await Response.create(
+            [
+              {
+                formId,
+                answers: [
+                  {
+                    questionId: new mongoose.Types.ObjectId(),
+                    value: {
+                      key: destinationKey,
+                      mimeType: 'application/pdf',
+                      size: PDF_BINARY_PAYLOAD.length
+                    }
                   }
-                }
-              ],
-              commitStatus: 'committed',
-              reservationLeaseId: leaseId,
-              payloadHash: journalEntry.payloadHash
-            }
-          ],
-          { session }
-        );
-        createdResponseId = responseDoc._id;
+                ],
+                commitStatus: 'committed',
+                reservationLeaseId: leaseId,
+                payloadHash: journalEntry.payloadHash
+              }
+            ],
+            { session }
+          );
+          createdResponseId = responseDoc._id;
 
-        // Step B: Finalize reservation
-        await SubmissionReservation.updateOne(
-          { leaseId, fenceToken },
-          { $set: { status: 'finalized', updatedAt: txNow } },
-          { session }
-        );
+          // Step B: Finalize reservation
+          await SubmissionReservation.updateOne(
+            { leaseId, fenceToken },
+            { $set: { status: 'finalized', updatedAt: txNow } },
+            { session }
+          );
 
-        // Step C: Atomically commit confirmed StorageJournal record
-        await StorageJournal.commitInTransaction([destinationKey], {
-          responseId: createdResponseId,
-          formId,
-          session
-        });
-      }, { partitionKey: String(formId) });
+          // Step C: Atomically commit confirmed StorageJournal record
+          await StorageJournal.commitInTransaction([destinationKey], {
+            responseId: createdResponseId,
+            formId,
+            session
+          });
+        },
+        { partitionKey: String(formId) }
+      );
 
       // 7. Verification:
       // Response is committed in MongoDB
@@ -278,14 +279,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       expect(committedResponse.commitStatus).toBe('committed');
       expect(committedResponse.answers[0].value.key).toBe(destinationKey);
 
-      // StorageJournal is COMMITTED with 7-day vacuum window
+      // StorageJournal is COMMITTED with permanent TTL-immune retention (vacuumAt: null)
       const finalJournal = await StorageJournal.findOne({ operationId }).lean();
       expect(finalJournal.status).toBe(STORAGE_JOURNAL_STATUS.COMMITTED);
       expect(String(finalJournal.responseId)).toBe(String(createdResponseId));
-      expect(finalJournal.vacuumAt).toBeDefined();
-      const vacuumDiffDays =
-        (new Date(finalJournal.vacuumAt).getTime() - Date.now()) / (1000 * 3600 * 24);
-      expect(vacuumDiffDays).toBeGreaterThan(6.8);
+      expect(finalJournal.vacuumAt).toBeNull();
 
       // Object remains byte-for-byte readable from live MinIO
       const download = await s3Provider.getFileStream(destinationKey);
@@ -369,9 +367,14 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const zombiePayload = Buffer.from('ZOMBIE-PAYLOAD-THAT-WAS-NEVER-COMMITTED-IN-MONGO');
 
       // 1. Object was physically uploaded to live MinIO
-      const uploadRes = await s3Provider.uploadFile(zombiePayload, destinationKey, 'application/octet-stream', {
-        returnMetadata: true
-      });
+      const uploadRes = await s3Provider.uploadFile(
+        zombiePayload,
+        destinationKey,
+        'application/octet-stream',
+        {
+          returnMetadata: true
+        }
+      );
       expect(uploadRes.etag).toBeDefined();
 
       // Verify object exists in live MinIO
@@ -447,21 +450,23 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       // 2. Setup reconciler with probe delay and spy on headObject to mutate MinIO between probes
       let probeCount = 0;
       const realHeadObject = s3Provider.headObject.bind(s3Provider);
-      const headSpy = vi.spyOn(s3Provider, 'headObject').mockImplementation(async (key, options) => {
-        probeCount += 1;
-        if (probeCount === 2) {
-          // Mutate the live MinIO object between Probe 1 and Probe 2 (simulating active flush)
-          const secondChunk = Buffer.alloc(120, 'B');
-          await s3Provider.client.send(
-            new PutObjectCommand({
-              Bucket: MINIO_TEST_CONFIG.BUCKET,
-              Key: destinationKey,
-              Body: secondChunk
-            })
-          );
-        }
-        return realHeadObject(key, options);
-      });
+      const headSpy = vi
+        .spyOn(s3Provider, 'headObject')
+        .mockImplementation(async (key, options) => {
+          probeCount += 1;
+          if (probeCount === 2) {
+            // Mutate the live MinIO object between Probe 1 and Probe 2 (simulating active flush)
+            const secondChunk = Buffer.alloc(120, 'B');
+            await s3Provider.client.send(
+              new PutObjectCommand({
+                Bucket: MINIO_TEST_CONFIG.BUCKET,
+                Key: destinationKey,
+                Body: secondChunk
+              })
+            );
+          }
+          return realHeadObject(key, options);
+        });
 
       const reconciler = new StorageReconciliationService({
         storageAdapter: s3Provider,
@@ -481,7 +486,8 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       expect(updatedJournal.status).toBe(STORAGE_JOURNAL_STATUS.AMBIGUOUS);
       expect(updatedJournal.errorDetails).toContain('Dual-HEAD drift detected');
 
-      const quarantineRemainingMs = new Date(updatedJournal.quarantinedUntil).getTime() - Date.now();
+      const quarantineRemainingMs =
+        new Date(updatedJournal.quarantinedUntil).getTime() - Date.now();
       expect(quarantineRemainingMs).toBeGreaterThan(20000); // Extended by ~30s
 
       // Live MinIO object was NOT deleted
@@ -494,7 +500,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const operationId = crypto.randomUUID();
       const destinationKey = `staging/vanish/${operationId}-vanish.bin`;
 
-      await s3Provider.uploadFile(Buffer.from('TEMPORARY-BLOB'), destinationKey, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('TEMPORARY-BLOB'),
+        destinationKey,
+        'application/octet-stream'
+      );
 
       await StorageJournal.create({
         operationId,
@@ -508,14 +518,16 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
 
       let probeCount = 0;
       const realHeadObject = s3Provider.headObject.bind(s3Provider);
-      const headSpy = vi.spyOn(s3Provider, 'headObject').mockImplementation(async (key, options) => {
-        probeCount += 1;
-        if (probeCount === 2) {
-          // Object vanished from MinIO right before Probe 2
-          return null;
-        }
-        return realHeadObject(key, options);
-      });
+      const headSpy = vi
+        .spyOn(s3Provider, 'headObject')
+        .mockImplementation(async (key, options) => {
+          probeCount += 1;
+          if (probeCount === 2) {
+            // Object vanished from MinIO right before Probe 2
+            return null;
+          }
+          return realHeadObject(key, options);
+        });
 
       const reconciler = new StorageReconciliationService({
         storageAdapter: s3Provider,
@@ -537,12 +549,17 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const destinationKey = `forms/f-tenant/responses/${operationId}-shared.bin`;
 
       // Upload object to live MinIO with foreign operation metadata
-      await s3Provider.uploadFile(Buffer.from('TENANT-A-CONFIDENTIAL-DATA'), destinationKey, 'application/octet-stream', {
-        metadata: {
-          'operation-id': 'foreign-tenant-operation-999',
-          'payload-hash': 'foreign-payload-hash-999'
+      await s3Provider.uploadFile(
+        Buffer.from('TENANT-A-CONFIDENTIAL-DATA'),
+        destinationKey,
+        'application/octet-stream',
+        {
+          metadata: {
+            'operation-id': 'foreign-tenant-operation-999',
+            'payload-hash': 'foreign-payload-hash-999'
+          }
         }
-      });
+      );
 
       // Local journal record attempts to reconcile with differing operationId and hash
       await StorageJournal.create({
@@ -582,7 +599,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const operationId = crypto.randomUUID();
       const destinationKey = `forms/f-stale/responses/${operationId}-safe.bin`;
 
-      await s3Provider.uploadFile(Buffer.from('SAFE-DATA'), destinationKey, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('SAFE-DATA'),
+        destinationKey,
+        'application/octet-stream'
+      );
 
       await StorageJournal.create({
         operationId,
@@ -618,7 +639,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const operationId = crypto.randomUUID();
       const destinationKey = `forms/f-epoch/responses/${operationId}-race.bin`;
 
-      await s3Provider.uploadFile(Buffer.from('RACE-DATA'), destinationKey, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('RACE-DATA'),
+        destinationKey,
+        'application/octet-stream'
+      );
 
       const originalDoc = await StorageJournal.create({
         operationId,
@@ -663,7 +688,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
 
       // Object 1: Mature orphan A (unreferenced anywhere)
       const orphanKey1 = `${prefix}orphan-mature-1.bin`;
-      await s3Provider.uploadFile(Buffer.from('ORPHAN-DATA-1'), orphanKey1, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('ORPHAN-DATA-1'),
+        orphanKey1,
+        'application/octet-stream'
+      );
 
       // Object 2: Committed Response document attachment (legitimate)
       const responseKey = `${prefix}committed-attachment.pdf`;
@@ -688,11 +717,19 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
 
       // Object 4: Mature orphan B (unreferenced anywhere)
       const orphanKey2 = `${prefix}orphan-mature-2.bin`;
-      await s3Provider.uploadFile(Buffer.from('ORPHAN-DATA-2'), orphanKey2, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('ORPHAN-DATA-2'),
+        orphanKey2,
+        'application/octet-stream'
+      );
 
       // Object 5: Active StorageJournal-tracked object (legitimate)
       const journalKey = `${prefix}active-journal-file.bin`;
-      await s3Provider.uploadFile(Buffer.from('JOURNAL-BYTES'), journalKey, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('JOURNAL-BYTES'),
+        journalKey,
+        'application/octet-stream'
+      );
       await StorageJournal.create({
         operationId: crypto.randomUUID(),
         type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
@@ -754,7 +791,11 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       const freshKey = `${prefix}fresh-in-flight.bin`;
 
       // Upload object to MinIO right now (age ~ 0s)
-      await s3Provider.uploadFile(Buffer.from('FRESH-PAYLOAD'), freshKey, 'application/octet-stream');
+      await s3Provider.uploadFile(
+        Buffer.from('FRESH-PAYLOAD'),
+        freshKey,
+        'application/octet-stream'
+      );
 
       // Sweeper configured with default 60-second age barrier
       const sweeper = new PrefixSweepService({
@@ -819,7 +860,12 @@ describe('Phase 2D.1K.9 (Phase K-F): Multi-Container End-to-End Lifecycle & Real
       // Transition unresolved records to COMMITTED
       await StorageJournal.updateMany(
         { status: { $in: ['DISPATCHED', 'PENDING', 'CONFIRMED'] } },
-        { $set: { status: STORAGE_JOURNAL_STATUS.COMMITTED, vacuumAt: new Date(Date.now() + 7 * 86400000) } }
+        {
+          $set: {
+            status: STORAGE_JOURNAL_STATUS.COMMITTED,
+            vacuumAt: new Date(Date.now() + 7 * 86400000)
+          }
+        }
       );
 
       const drainRes = await quiescenceService.checkDurableDatastoreDrain();

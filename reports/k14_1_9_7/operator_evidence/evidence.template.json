@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "1.0.0",
+  "collectedAt": "PENDING_UTC_ISO",
+  "evidenceSource": {
+    "collectorId": "PENDING",
+    "hostType": "PENDING",
+    "toolVersion": "PENDING",
+    "sourceType": "manual_operator_export"
+  },
+  "environment": "production",
+  "deploymentIdentity": {
+    "serviceName": "paperless-server",
+    "gitSha": "UNVERIFIED",
+    "imageDigest": "UNVERIFIED",
+    "releaseTag": "UNVERIFIED",
+    "region": "UNVERIFIED",
+    "clusterId": "UNVERIFIED"
+  },
+  "operatorRoleCategory": "dba_readonly",
+  "collectionMethod": "mongosh_readonly",
+  "readOnlyConfirmed": false,
+  "mongodbVersion": {
+    "version": "UNVERIFIED",
+    "gitVersion": "UNVERIFIED",
+    "featureCompatibilityVersion": "UNVERIFIED",
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "replicaSet": {
+    "setName": "UNVERIFIED",
+    "primary": "<REDACTED>",
+    "memberCount": 0,
+    "healthyMembers": 0,
+    "majorityWriteConcernSupported": false,
+    "oplogWindowHours": 0,
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "transactionSettings": {
+    "readConcern": "UNVERIFIED",
+    "writeConcern": "UNVERIFIED",
+    "readPreference": "primary",
+    "maxTransactionLockRequestTimeoutMillis": 0,
+    "transactionLifetimeLimitSeconds": 0,
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "collections": {
+    "storage_operations": { "exists": false },
+    "storage_journal_migration_ledger": { "exists": false },
+    "storage_journal_migration_leases": { "exists": false },
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "indexes": {
+    "ttlIndex": { "name": "idx_storage_journal_ttl_vacuum", "expireAfterSeconds": -1 },
+    "ledgerUniqueIndex": { "name": "idx_migration_ledger_unique_doc", "unique": false },
+    "ledgerHasTtlIndex": false,
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "storageJournalCounts": {
+    "totalCount": 0,
+    "eligibleCount": 0,
+    "expiredEligibleCount": 0,
+    "futureEligibleCount": 0,
+    "exhaustiveEligibilityCheck": false,
+    "byStatus": {},
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "ledgerState": {
+    "ledgerCount": 0,
+    "byStatus": {},
+    "oldestPendingAt": null,
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "leaseState": {
+    "activeLeaseCount": 0,
+    "expiredLeaseCount": 0,
+    "fenceEpoch": 0,
+    "txFenceSeq": 0,
+    "holderIds": [],
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "deploymentEvidence": {
+    "rolloutStatus": "UNVERIFIED",
+    "runningReplicas": 0,
+    "desiredReplicas": 0,
+    "envFlagsConfirmed": false,
+    "instances": [],
+    "collectedAt": "PENDING_UTC_ISO"
+  },
+  "backupEvidence": {
+    "lastBackupAt": "PENDING_UTC_ISO",
+    "backupStatus": "UNVERIFIED",
+    "integrityVerified": false,
+    "lastRestoreTestAt": "PENDING_UTC_ISO",
+    "restoreTestStatus": "UNVERIFIED",
+    "recoveryOwner": "UNVERIFIED",
+    "rpoMinutes": 0,
+    "rtoMinutes": 0
+  },
+  "redactionConfirmed": false,
+  "limitations": [
+    {
+      "code": "PENDING_COLLECTION",
+      "description": "Production evidence has not yet been collected by an authorized operator.",
+      "impact": "blocking"
+    }
+  ]
+}

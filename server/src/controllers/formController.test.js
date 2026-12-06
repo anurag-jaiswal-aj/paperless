@@ -2976,4 +2976,340 @@ describe('Form Controller - Phase 2', () => {
       });
     });
   });
+
+  describe('M9: Form Duplication / Cloning (POST /api/forms/:id/duplicate)', () => {
+    it('duplicates a form as draft with remapped visibilityRule.targetQuestionId and preserves original', async () => {
+      const testUser = await User.create({
+        name: 'M9 Owner 1',
+        email: `m9-owner1-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const authToken = jwt.sign({ id: testUser._id }, process.env.JWT_SECRET);
+      const form = await Form.create({
+        ownerId: testUser._id,
+        title: 'Customer Survey',
+        description: 'Annual feedback',
+        status: 'published',
+        version: 4
+      });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'single_choice',
+        label: 'Recommend?',
+        required: true,
+        order: 0,
+        options: ['Yes', 'No']
+      });
+      const q2 = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Why?',
+        required: false,
+        order: 1,
+        validation: { minLength: 5, maxLength: 100 },
+        visibilityRule: {
+          targetQuestionId: q1._id,
+          operator: 'equals',
+          value: 'No'
+        }
+      });
+
+      const res = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+
+      expect(res.status).toBe(201);
+      const dupForm = res.body.data.form;
+      const dupQuestions = res.body.data.questions;
+
+      expect(dupForm._id).not.toBe(form._id.toString());
+      expect(dupForm.title).toBe('Customer Survey (Copy)');
+      expect(dupForm.description).toBe('Annual feedback');
+      expect(dupForm.status).toBe('draft');
+      expect(dupForm.version).toBe(0);
+      expect(dupQuestions).toHaveLength(2);
+
+      const dupQ1 = dupQuestions.find((q) => q.label === 'Recommend?');
+      const dupQ2 = dupQuestions.find((q) => q.label === 'Why?');
+      expect(dupQ1._id).not.toBe(q1._id.toString());
+      expect(dupQ2._id).not.toBe(q2._id.toString());
+      expect(dupQ2.validation).toEqual({ minLength: 5, maxLength: 100 });
+      expect(dupQ2.visibilityRule.targetQuestionId).toBe(dupQ1._id);
+      expect(dupQ2.visibilityRule.targetQuestionId).not.toBe(q1._id.toString());
+    });
+
+    it('rejects non-owners (403), missing forms (404), and deleting/delete_failed forms (409)', async () => {
+      const testUser = await User.create({
+        name: 'M9 Owner 2',
+        email: `m9-owner2-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const authToken = jwt.sign({ id: testUser._id }, process.env.JWT_SECRET);
+      const otherUser = await User.create({
+        name: 'Other',
+        email: `other-m9-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const otherToken = jwt.sign({ id: otherUser._id }, process.env.JWT_SECRET);
+
+      const form = await Form.create({
+        ownerId: testUser._id,
+        title: 'Private Form',
+        status: 'published'
+      });
+
+      const forbidden = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${otherToken}`);
+      expect(forbidden.status).toBe(403);
+
+      const notFound = await request(app)
+        .post(`/api/forms/${new mongoose.Types.ObjectId()}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(notFound.status).toBe(404);
+
+      // deleting status => 409
+      await Form.findByIdAndUpdate(form._id, { status: 'deleting' });
+      const deletingRes = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(deletingRes.status).toBe(409);
+
+      // delete_failed status => 409
+      await Form.findByIdAndUpdate(form._id, { status: 'delete_failed' });
+      const deleteFailedRes = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(deleteFailedRes.status).toBe(409);
+    });
+
+    it('clears dangling or external targetQuestionId references when duplicating', async () => {
+      const testUser = await User.create({
+        name: 'M9 Owner External Ref',
+        email: `m9-ext-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const authToken = jwt.sign({ id: testUser._id }, process.env.JWT_SECRET);
+      const form = await Form.create({
+        ownerId: testUser._id,
+        title: 'External Ref Form',
+        status: 'published'
+      });
+      const externalQuestionId = new mongoose.Types.ObjectId();
+      await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Depends on external question',
+        order: 0,
+        visibilityRule: {
+          targetQuestionId: externalQuestionId,
+          operator: 'equals',
+          value: 'yes'
+        }
+      });
+
+      const res = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+
+      expect(res.status).toBe(201);
+      const dupQuestions = res.body.data.questions;
+      expect(dupQuestions).toHaveLength(1);
+      // External reference must be cleared (null) rather than pointing to external/dangling ID
+      expect(dupQuestions[0].visibilityRule).toBeNull();
+    });
+
+    it('rolls back both Form and Question creations atomically when Question.insertMany fails', async () => {
+      const testUser = await User.create({
+        name: 'M9 Owner 3',
+        email: `m9-owner3-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const authToken = jwt.sign({ id: testUser._id }, process.env.JWT_SECRET);
+      const form = await Form.create({
+        ownerId: testUser._id,
+        title: 'Rollback Form',
+        status: 'published'
+      });
+      const originalQ = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Q1',
+        order: 0
+      });
+
+      const insertSpy = vi
+        .spyOn(Question, 'insertMany')
+        .mockRejectedValueOnce(new Error('Simulated DB failure'));
+      const formsBefore = await Form.countDocuments({ ownerId: testUser._id });
+      const questionsBefore = await Question.countDocuments({});
+
+      const res = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(res.status).toBe(500);
+
+      const formsAfter = await Form.countDocuments({ ownerId: testUser._id });
+      const questionsAfter = await Question.countDocuments({});
+      expect(formsAfter).toBe(formsBefore);
+      expect(questionsAfter).toBe(questionsBefore);
+
+      // Verify original form and questions remain untouched
+      const sourceFormAfter = await Form.findById(form._id);
+      expect(sourceFormAfter).not.toBeNull();
+      expect(sourceFormAfter.title).toBe('Rollback Form');
+      const sourceQAfter = await Question.findById(originalQ._id);
+      expect(sourceQAfter).not.toBeNull();
+      expect(sourceQAfter.label).toBe('Q1');
+
+      insertSpy.mockRestore();
+    });
+  });
+
+  describe('M13: Form Settings, Lifecycle & updateQuestion Transaction Regression', () => {
+    it('updates form settings with partial updates, OCC, validation, and authorization', async () => {
+      const owner = await User.create({
+        name: 'M13 Owner',
+        email: `m13-owner-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const other = await User.create({
+        name: 'M13 Other',
+        email: `m13-other-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const otherToken = jwt.sign({ id: other._id }, process.env.JWT_SECRET || 'secret');
+
+      const form = await Form.create({
+        ownerId: owner._id,
+        title: 'M13 Settings Form',
+        status: 'published',
+        version: 0
+      });
+
+      // Valid partial update
+      const res1 = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          version: 0,
+          confirmationTitle: 'Custom Thanks!',
+          maxResponses: 10,
+          notifyOnSubmission: false
+        });
+      expect(res1.status).toBe(200);
+      expect(res1.body.data.settings.confirmationTitle).toBe('Custom Thanks!');
+      expect(res1.body.data.settings.maxResponses).toBe(10);
+      expect(res1.body.data.settings.notifyOnSubmission).toBe(false);
+      expect(res1.body.data.version).toBe(1);
+
+      // OCC conflict
+      const occRes = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ version: 0, confirmationTitle: 'Stale' });
+      expect(occRes.status).toBe(409);
+
+      // Unknown property rejected
+      const unknownRes = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ unexpectedField: true });
+      expect(unknownRes.status).toBe(400);
+
+      // maxResponses = 0 rejected
+      const zeroRes = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ maxResponses: 0 });
+      expect(zeroRes.status).toBe(400);
+
+      // opensAt >= closesAt rejected
+      const schedRes = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          opensAt: '2026-12-10T00:00:00.000Z',
+          closesAt: '2026-12-09T00:00:00.000Z'
+        });
+      expect(schedRes.status).toBe(400);
+
+      // Non-owner rejected
+      const unauthRes = await request(app)
+        .put(`/api/forms/${form._id}/settings`)
+        .set('Authorization', `Bearer ${otherToken}`)
+        .send({ confirmationTitle: 'Hijack' });
+      expect(unauthRes.status).toBe(403);
+
+      // Duplicate copies settings to new draft
+      const dupRes = await request(app)
+        .post(`/api/forms/${form._id}/duplicate`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(dupRes.status).toBe(201);
+      expect(dupRes.body.data.form.status).toBe('draft');
+      expect(dupRes.body.data.form.settings.confirmationTitle).toBe('Custom Thanks!');
+      expect(dupRes.body.data.form.settings.maxResponses).toBe(10);
+      expect(dupRes.body.data.form.settings.notifyOnSubmission).toBe(false);
+    });
+
+    it('updateQuestion returns 400 cleanly on invalid validation without double-sending headers', async () => {
+      const owner = await User.create({
+        name: 'M13 Q Owner',
+        email: `m13-q-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+      const form = await Form.create({ ownerId: owner._id, title: 'Q Tx Form', status: 'draft' });
+      const q = await Question.create({ formId: form._id, type: 'number', label: 'Age', order: 0 });
+
+      const res = await request(app)
+        .put(`/api/forms/${form._id}/questions/${q._id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ validation: { min: 100, max: 10 } });
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+    });
+  });
+
+  describe('M15 Dashboard Search & Status Filtering (GET /api/forms)', () => {
+    it('filters forms by search and status query parameters', async () => {
+      const owner = await User.create({
+        name: 'M15 Forms Owner',
+        email: `m15-forms-${Date.now()}@example.com`,
+        password: 'password123'
+      });
+      const token = jwt.sign({ id: owner._id }, process.env.JWT_SECRET || 'secret');
+
+      await Form.create([
+        {
+          ownerId: owner._id,
+          title: 'Customer Feedback',
+          description: 'Q1 survey',
+          status: 'published'
+        },
+        {
+          ownerId: owner._id,
+          title: 'Customer Onboarding',
+          description: 'Internal',
+          status: 'draft'
+        },
+        { ownerId: owner._id, title: 'Bug Report', description: 'Support', status: 'closed' }
+      ]);
+
+      const searchRes = await request(app)
+        .get('/api/forms?search=Customer&status=published')
+        .set('Authorization', `Bearer ${token}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.data).toHaveLength(1);
+      expect(searchRes.body.data[0].title).toBe('Customer Feedback');
+
+      const statusRes = await request(app)
+        .get('/api/forms?status=closed')
+        .set('Authorization', `Bearer ${token}`);
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.body.data).toHaveLength(1);
+      expect(statusRes.body.data[0].title).toBe('Bug Report');
+    });
+  });
 });

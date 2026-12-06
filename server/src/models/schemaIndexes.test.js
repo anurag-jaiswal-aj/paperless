@@ -206,6 +206,10 @@ describe('Stage 4.3.1: Database Foundation, Connection Lifecycle & Critical Quer
 
   describe('Atomic Password-Reset Updates (forgotPassword)', () => {
     it('uses findByIdAndUpdate with atomic $set rather than full-document user.save()', async () => {
+      const dbTx = await import('../utils/dbTransaction.js');
+      const txSpy = vi
+        .spyOn(dbTx, 'withRequiredTransaction')
+        .mockImplementation(async (fn) => fn({}));
       const { forgotPassword } = await import('../controllers/authController.js');
 
       const mockUser = {
@@ -243,12 +247,13 @@ describe('Stage 4.3.1: Database Foundation, Connection Lifecycle & Critical Quer
             resetPasswordExpire: mockUser.resetPasswordExpire
           }
         },
-        { new: true }
+        expect.objectContaining({ new: true })
       );
 
       // Verify user.save() was NEVER called, eliminating full document overwrite risk
       expect(mockUser.save).not.toHaveBeenCalled();
       expect(statusMock).toHaveBeenCalledWith(200);
+      txSpy.mockRestore();
     });
   });
 });

@@ -249,9 +249,7 @@ describe('dbTransaction utility', () => {
 
       await expect(
         withRequiredTransaction(operation, { partitionKey: 'test-partition' })
-      ).rejects.toThrow(
-        /Failed to start required MongoDB transaction session/
-      );
+      ).rejects.toThrow(/Failed to start required MongoDB transaction session/);
       expect(operation).not.toHaveBeenCalled();
 
       mongoose.connection.client = originalClient;

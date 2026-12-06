@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import BackupLease, {
-  BACKUP_LEASE_STATUS
-} from '../models/backupLease.js';
+import BackupLease, { BACKUP_LEASE_STATUS } from '../models/backupLease.js';
 import * as quiescenceService from '../services/quiescenceService.js';
 import {
   quiescenceGate,
@@ -72,17 +70,17 @@ describe('Phase 4.4 Workstream 2D.1C: Event-Loop Stall & Watchdog Delay Test Sui
     // On immediate next turn, on-the-fly boundary check must evaluate isExpired === true
     const status = await quiescenceService.getStatus();
     expect(status.isExpired).toBe(true);
-    expect(status.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+    expect(status.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
     expect(status.rawStatus).toBe(BACKUP_LEASE_STATUS.DRAINING);
 
-    // Mutating request enters quiescenceGate and must NOT be blocked by expired lease
+    // Mutating request enters quiescenceGate and must be blocked (503) by fail-closed RECOVERY_REQUIRED
     const app = express();
     app.use(express.json());
     app.use(quiescenceGate);
     app.post('/api/test-stall', (req, res) => res.status(201).json({ success: true }));
 
     const res = await request(app).post('/api/test-stall').send({ data: 1 });
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(503);
   });
 
   it('TS-ELS-02: Waking heartbeat after event loop stall past hardDeadline is rejected with WATCHDOG_DEADLINE_EXCEEDED', async () => {

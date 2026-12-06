@@ -3,8 +3,9 @@ import { Link, useLocation } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../store/authSlice';
 import { toggleTheme } from '../store/themeSlice';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 import api from '../utils/api';
-import { FiSun, FiMoon, FiLogOut } from 'react-icons/fi';
+import { FiSun, FiMoon, FiLogOut, FiMenu, FiX } from 'react-icons/fi';
 import { MdArrowForward } from 'react-icons/md';
 
 const Navbar = () => {
@@ -13,6 +14,7 @@ const Navbar = () => {
   const { isAuthenticated, user } = useSelector((state) => state.auth);
   const { theme } = useSelector((state) => state.theme);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -43,16 +45,41 @@ const Navbar = () => {
         <div className="h-[64px] max-w-[1200px] mx-auto px-[32px] flex items-center justify-between">
           <div className="flex items-center gap-[40px]">
             <Link className="flex items-center gap-[8px]" data-path="product" to="/">
-              <span className="font-['Geist',sans-serif] text-[20px] leading-[28px] tracking-[-0.015em] font-medium text-stitch-primary">Paperless</span>
+              <span className="font-['Geist',sans-serif] text-[20px] leading-[28px] tracking-[-0.015em] font-medium text-stitch-primary">
+                Paperless
+              </span>
             </Link>
             <nav className="hidden md:flex items-center gap-[24px]">
-              <Link className="transition-colors text-stitch-primary font-medium" to="/#landing-workflow">Product</Link>
-              <Link className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors" to="/#landing-overview">Workflow</Link>
-              <Link className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors" to="/#landing-creation">Intelligence</Link>
-              <span className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant">Documentation</span>
+              <Link
+                className="transition-colors text-stitch-primary font-medium"
+                to="/#landing-workflow"
+              >
+                Product
+              </Link>
+              <Link
+                className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors"
+                to="/#landing-overview"
+              >
+                Workflow
+              </Link>
+              <Link
+                className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors"
+                to="/#landing-creation"
+              >
+                Intelligence
+              </Link>
             </nav>
           </div>
           <div className="flex items-center gap-[16px]">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="md:hidden p-2 rounded-full hover:bg-stitch-surface-container transition text-stitch-on-surface-variant"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+            >
+              {mobileMenuOpen ? <FiX size={20} /> : <FiMenu size={20} />}
+            </button>
             <button
               onClick={handleThemeToggle}
               className="p-2 rounded-full hover:bg-stitch-surface-container transition text-stitch-on-surface-variant"
@@ -62,7 +89,10 @@ const Navbar = () => {
             </button>
             {isAuthenticated ? (
               <>
-                <Link to="/dashboard" className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors">
+                <Link
+                  to="/dashboard"
+                  className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors"
+                >
                   Dashboard
                 </Link>
                 <button
@@ -74,13 +104,23 @@ const Navbar = () => {
                   <span>{isLoggingOut ? 'Logging out...' : 'Logout'}</span>
                 </button>
                 <div className="w-8 h-8 rounded-full bg-stitch-primary flex items-center justify-center">
-                  <span className="text-stitch-on-primary font-['Geist',sans-serif] text-[13px] leading-[20px] font-medium">{user?.name?.charAt(0)?.toUpperCase()}</span>
+                  <span className="text-stitch-on-primary font-['Geist',sans-serif] text-[13px] leading-[20px] font-medium">
+                    {user?.name?.charAt(0)?.toUpperCase()}
+                  </span>
                 </div>
               </>
             ) : (
               <>
-                <Link className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors px-[4px] py-[4px]" to="/login">Sign in</Link>
-                <Link className="inline-flex items-center gap-[4px] bg-stitch-primary text-stitch-on-primary px-[16px] py-[4px] rounded font-['Geist',sans-serif] text-[13px] leading-[20px] font-medium hover:bg-neutral-800 hover:text-white transition-colors" to="/register">
+                <Link
+                  className="font-['Geist',sans-serif] text-[13px] leading-[20px] text-stitch-on-surface-variant hover:text-stitch-primary transition-colors px-[4px] py-[4px]"
+                  to="/login"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  className="inline-flex items-center gap-[4px] bg-stitch-primary text-stitch-on-primary px-[16px] py-[4px] rounded font-['Geist',sans-serif] text-[13px] leading-[20px] font-medium hover:bg-neutral-800 hover:text-white transition-colors"
+                  to="/register"
+                >
                   <span>Get Started</span>
                   <MdArrowForward className="text-[16px]" />
                 </Link>
@@ -88,6 +128,34 @@ const Navbar = () => {
             )}
           </div>
         </div>
+        {mobileMenuOpen && (
+          <nav
+            aria-label="Mobile navigation"
+            className="md:hidden border-t border-stitch-outline-variant/20 bg-stitch-surface px-[32px] py-3 flex flex-col gap-3"
+          >
+            <Link
+              className="text-sm font-medium text-stitch-primary"
+              to="/#landing-workflow"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Product
+            </Link>
+            <Link
+              className="text-sm text-stitch-on-surface-variant hover:text-stitch-primary"
+              to="/#landing-overview"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Workflow
+            </Link>
+            <Link
+              className="text-sm text-stitch-on-surface-variant hover:text-stitch-primary"
+              to="/#landing-creation"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Intelligence
+            </Link>
+          </nav>
+        )}
       </header>
     );
   }
@@ -111,11 +179,12 @@ const Navbar = () => {
 
           {isAuthenticated ? (
             <>
-              <Link
-                to="/dashboard"
-                className="hover:opacity-70 transition font-medium"
-              >
+              <WorkspaceSwitcher />
+              <Link to="/dashboard" className="hover:opacity-70 transition font-medium">
                 Dashboard
+              </Link>
+              <Link to="/settings" className="hover:opacity-70 transition font-medium">
+                Settings
               </Link>
               <span className="text-sm opacity-70">{user?.name}</span>
               <button
@@ -129,16 +198,10 @@ const Navbar = () => {
             </>
           ) : (
             <>
-              <Link
-                to="/login"
-                className="hover:opacity-70 transition font-medium"
-              >
+              <Link to="/login" className="hover:opacity-70 transition font-medium">
                 Login
               </Link>
-              <Link
-                to="/register"
-                className="btn btn-primary"
-              >
+              <Link to="/register" className="btn btn-primary">
                 Sign Up
               </Link>
             </>

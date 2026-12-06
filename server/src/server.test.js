@@ -7,6 +7,7 @@ import {
   validateStartupConfig,
   createGracefulShutdown,
   startServer,
+  connectDB,
   readinessHandler,
   setIsServerShuttingDown
 } from './server.js';
@@ -61,7 +62,8 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       const config = validateStartupConfig(env);
@@ -81,7 +83,8 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       const config = validateStartupConfig(env);
@@ -101,7 +104,8 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       expect(() => validateStartupConfig(env)).toThrow(
@@ -119,7 +123,8 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       expect(() => validateStartupConfig(env)).toThrow(
@@ -137,7 +142,8 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       expect(() => validateStartupConfig(env)).toThrow(
@@ -156,11 +162,49 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         S3_REGION: 'us-east-1',
         S3_BUCKET: 'test-bucket',
         S3_ACCESS_KEY_ID: 'test-key',
-        S3_SECRET_ACCESS_KEY: 'test-secret'
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'test-webhook-encryption-key-at-least-32-chars'
       };
 
       expect(() => validateStartupConfig(env)).toThrow(
         /JWT_SECRET and JWT_REFRESH_SECRET must be distinct secrets in production\/staging/
+      );
+    });
+
+    it('fails startup validation when WEBHOOK_ENCRYPTION_KEY is missing in production/staging', () => {
+      const env = {
+        NODE_ENV: 'production',
+        MONGO_URI: 'mongodb://localhost:27017/test',
+        JWT_SECRET: 'test-secret-at-least-32-chars-length',
+        JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-32-chars',
+        FRONTEND_URL: 'http://localhost:5173',
+        S3_REGION: 'us-east-1',
+        S3_BUCKET: 'test-bucket',
+        S3_ACCESS_KEY_ID: 'test-key',
+        S3_SECRET_ACCESS_KEY: 'test-secret'
+      };
+
+      expect(() => validateStartupConfig(env)).toThrow(
+        /Missing required production\/staging environment variable: WEBHOOK_ENCRYPTION_KEY/
+      );
+    });
+
+    it('fails startup validation when WEBHOOK_ENCRYPTION_KEY is shorter than 32 characters in production/staging', () => {
+      const env = {
+        NODE_ENV: 'staging',
+        MONGO_URI: 'mongodb://localhost:27017/test',
+        JWT_SECRET: 'test-secret-at-least-32-chars-length',
+        JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-32-chars',
+        FRONTEND_URL: 'http://localhost:5173',
+        S3_REGION: 'us-east-1',
+        S3_BUCKET: 'test-bucket',
+        S3_ACCESS_KEY_ID: 'test-key',
+        S3_SECRET_ACCESS_KEY: 'test-secret',
+        WEBHOOK_ENCRYPTION_KEY: 'too-short-key'
+      };
+
+      expect(() => validateStartupConfig(env)).toThrow(
+        /WEBHOOK_ENCRYPTION_KEY must be at least 32 characters long in production\/staging/
       );
     });
 
@@ -1413,6 +1457,21 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
     });
 
     describe('Stage 4.3.5 Batch A: CORS and CSRF Trusted Origin Alignment', () => {
+      let prevTrustedOrigins;
+
+      beforeEach(() => {
+        prevTrustedOrigins = process.env.TRUSTED_ORIGINS;
+        process.env.TRUSTED_ORIGINS = 'http://localhost:5173,http://localhost:5000';
+      });
+
+      afterEach(() => {
+        if (prevTrustedOrigins === undefined) {
+          delete process.env.TRUSTED_ORIGINS;
+        } else {
+          process.env.TRUSTED_ORIGINS = prevTrustedOrigins;
+        }
+      });
+
       it('allows request and reflects Access-Control-Allow-Origin for primary trusted origin', async () => {
         const res = await request(app).get('/health').set('Origin', 'http://localhost:5173');
 
@@ -1548,6 +1607,87 @@ describe('Stage 3.4: Server Startup & Graceful Teardown Lifecycle Integration', 
         expect(closeSpy).toHaveBeenCalledWith(false);
         expect(mockExit).toHaveBeenCalledWith(1);
         expect(listenSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('M55.1: INDEX_MANAGEMENT_MODE wiring in connectDB', () => {
+      it('defaults to legacy (no autoIndex: false) when INDEX_MANAGEMENT_MODE is unset or legacy', async () => {
+        const origMode = process.env.INDEX_MANAGEMENT_MODE;
+        delete process.env.INDEX_MANAGEMENT_MODE;
+        const connectSpy = vi.spyOn(mongoose, 'connect').mockResolvedValueOnce(mongoose);
+        try {
+          await connectDB('mongodb://localhost:27017/paperless', false).catch(() => {});
+          expect(connectSpy).toHaveBeenCalledTimes(1);
+          expect(connectSpy.mock.calls[0][1].autoIndex).toBeUndefined();
+
+          process.env.INDEX_MANAGEMENT_MODE = 'legacy';
+          connectSpy.mockResolvedValueOnce(mongoose);
+          await connectDB('mongodb://localhost:27017/paperless', false).catch(() => {});
+          expect(connectSpy).toHaveBeenCalledTimes(2);
+          expect(connectSpy.mock.calls[1][1].autoIndex).toBeUndefined();
+        } finally {
+          if (origMode === undefined) {
+            delete process.env.INDEX_MANAGEMENT_MODE;
+          } else {
+            process.env.INDEX_MANAGEMENT_MODE = origMode;
+          }
+          connectSpy.mockRestore();
+        }
+      });
+
+      it('sets autoIndex: false on mongoose.connect when INDEX_MANAGEMENT_MODE=managed', async () => {
+        const origMode = process.env.INDEX_MANAGEMENT_MODE;
+        process.env.INDEX_MANAGEMENT_MODE = 'managed';
+        const connectSpy = vi.spyOn(mongoose, 'connect').mockResolvedValueOnce(mongoose);
+        try {
+          await connectDB('mongodb://localhost:27017/paperless', false).catch(() => {});
+          expect(connectSpy).toHaveBeenCalledTimes(1);
+          expect(connectSpy.mock.calls[0][1].autoIndex).toBe(false);
+        } finally {
+          if (origMode === undefined) {
+            delete process.env.INDEX_MANAGEMENT_MODE;
+          } else {
+            process.env.INDEX_MANAGEMENT_MODE = origMode;
+          }
+          connectSpy.mockRestore();
+        }
+      });
+
+      it('fails before mongoose.connect when INDEX_MANAGEMENT_MODE is invalid', async () => {
+        const connectSpy = vi.spyOn(mongoose, 'connect').mockResolvedValue(mongoose);
+        try {
+          await expect(
+            connectDB('mongodb://localhost:27017/paperless', false, {
+              indexManagementMode: 'invalid_mode'
+            })
+          ).rejects.toMatchObject({ code: 'COMPATIBILITY_CONFIGURATION_INVALID' });
+          expect(connectSpy).not.toHaveBeenCalled();
+        } finally {
+          connectSpy.mockRestore();
+        }
+      });
+
+      it('strips indexManagementMode from mongoose.connect options and sets autoIndex: false in managed mode', async () => {
+        const connectSpy = vi.spyOn(mongoose, 'connect').mockResolvedValue({
+          connection: {
+            host: 'localhost',
+            db: {
+              admin: () => ({ command: async () => ({ ok: 1, setName: 'rs0', ismaster: true }) })
+            },
+            close: async () => {}
+          }
+        });
+        try {
+          await connectDB('mongodb://localhost:27017/paperless', false, {
+            indexManagementMode: 'managed'
+          }).catch(() => {});
+          expect(connectSpy).toHaveBeenCalledTimes(1);
+          const passedOptions = connectSpy.mock.calls[0][1];
+          expect(passedOptions.autoIndex).toBe(false);
+          expect('indexManagementMode' in passedOptions).toBe(false);
+        } finally {
+          connectSpy.mockRestore();
+        }
       });
     });
   });

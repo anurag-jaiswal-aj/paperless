@@ -20,9 +20,7 @@ export const verifyIngressSecret = (provided, expected) => {
 const HEALTH_CHECK_PREFIXES = ['/health', '/ready', '/api/health', '/api/ready'];
 
 export const isHealthCheckPath = (path = '') => {
-  return HEALTH_CHECK_PREFIXES.some(
-    (prefix) => path === prefix || path.startsWith(prefix + '/')
-  );
+  return HEALTH_CHECK_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix + '/'));
 };
 
 export const isDirectInternalAdminPath = (path = '') => {
@@ -52,12 +50,11 @@ export const isDirectInternalAdminPath = (path = '') => {
  */
 export const createIngressGate = (options = {}) => {
   return (req, res, next) => {
-    const ingressSecret = options.ingressSecret !== undefined
-      ? options.ingressSecret
-      : process.env.PAPERLESS_INGRESS_SECRET;
-    const nodeEnv = options.nodeEnv !== undefined
-      ? options.nodeEnv
-      : process.env.NODE_ENV;
+    const ingressSecret =
+      options.ingressSecret !== undefined
+        ? options.ingressSecret
+        : process.env.PAPERLESS_INGRESS_SECRET;
+    const nodeEnv = options.nodeEnv !== undefined ? options.nodeEnv : process.env.NODE_ENV;
 
     const trimmedSecret = ingressSecret ? String(ingressSecret).trim() : '';
 
@@ -90,9 +87,10 @@ export const createIngressGate = (options = {}) => {
       return next();
     }
 
-    const isEnforced = options.enforce !== undefined
-      ? Boolean(options.enforce)
-      : (nodeEnv === 'production' || nodeEnv === 'staging');
+    const isEnforced =
+      options.enforce !== undefined
+        ? Boolean(options.enforce)
+        : nodeEnv === 'production' || nodeEnv === 'staging';
 
     const providedSecret = req.headers['x-paperless-ingress-secret'];
     const isValid = verifyIngressSecret(providedSecret, trimmedSecret);
@@ -131,7 +129,8 @@ export const createIngressGate = (options = {}) => {
     if (isEnforced) {
       return res.status(403).json({
         success: false,
-        message: 'Direct access forbidden. Requests must transit through the authorized ingress proxy.'
+        message:
+          'Direct access forbidden. Requests must transit through the authorized ingress proxy.'
       });
     }
 

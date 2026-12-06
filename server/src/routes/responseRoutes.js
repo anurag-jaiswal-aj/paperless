@@ -1,5 +1,10 @@
 import express from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import {
+  createRateLimiter,
+  formSubmissionKey,
+  authenticatedFormKey,
+  userOrIpKey
+} from '../middleware/rateLimitPolicy.js';
 import crypto from 'crypto';
 import Form from '../models/form.js';
 import {
@@ -8,6 +13,7 @@ import {
   getAnalytics,
   exportResponses,
   deleteResponse,
+  bulkDeleteResponses,
   downloadResponseFile
 } from '../controllers/responseController.js';
 import { withMutationScope } from '../middleware/quiescenceGate.js';
@@ -24,196 +30,81 @@ import {
 
 const router = express.Router();
 
-export const getSubmissionRateLimitKey = (req) => {
-  const rawFormId = req.params?.formId;
-  const isValidFormId = typeof rawFormId === 'string' && /^[0-9a-fA-F]{24}$/.test(rawFormId);
-  const formKey = isValidFormId ? rawFormId : 'invalid';
-  const ipKey = req.ip ? ipKeyGenerator(req.ip) : 'unknown';
-  return `${formKey}:${ipKey}`;
-};
+export const getSubmissionRateLimitKey = formSubmissionKey;
 
-export const submissionLimiter = rateLimit({
+export const submissionLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: process.env.NODE_ENV === 'test' ? 1000 : 50, // Limit each IP to 50 submissions per hour per form
+  max: 50, // Limit each IP to 50 submissions per hour per form
+  testMax: 1000,
   keyGenerator: getSubmissionRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Too many submissions from this IP, please try again later.' }
+  message: 'Too many submissions from this IP, please try again later.'
 });
 
-export const getAuthenticatedFormRateLimitKey = (req) => {
-  const userKey = req.user?._id?.toString() || req.user?.id || 'anon';
-  const rawFormId = req.params?.formId;
-  const isValidFormId = typeof rawFormId === 'string' && /^[0-9a-fA-F]{24}$/.test(rawFormId);
-  const formKey = isValidFormId ? rawFormId : 'invalid';
-  const ipKey = req.ip ? ipKeyGenerator(req.ip) : 'unknown';
-  return `${userKey}:${formKey}:${ipKey}`;
-};
+export const getAuthenticatedFormRateLimitKey = authenticatedFormKey;
 
-export const getUserRateLimitKey = (req) =>
-  req.user?._id?.toString() || req.user?.id || (req.ip ? ipKeyGenerator(req.ip) : 'anon');
+export const getUserRateLimitKey = userOrIpKey;
 
-export const userAnalyticsLimiter = rateLimit({
+export const userAnalyticsLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.USER_ANALYTICS_RATE_LIMIT, 10) || 120,
+  max: 120,
+  envVar: 'USER_ANALYTICS_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getUserRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many analytics requests across account, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many analytics requests across account, please try again later.'
 });
 
-export const analyticsLimiter = rateLimit({
+export const analyticsLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test' ? 10000 : parseInt(process.env.ANALYTICS_RATE_LIMIT, 10) || 60,
+  max: 60,
+  envVar: 'ANALYTICS_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getAuthenticatedFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many analytics requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many analytics requests, please try again later.'
 });
 
-export const userExportLimiter = rateLimit({
+export const userExportLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.USER_EXPORT_RATE_LIMIT, 10) || 60,
+  max: 60,
+  envVar: 'USER_EXPORT_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getUserRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many export requests across account, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many export requests across account, please try again later.'
 });
 
-export const exportLimiter = rateLimit({
+export const exportLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'test' ? 10000 : parseInt(process.env.EXPORT_RATE_LIMIT, 10) || 30,
+  max: 30,
+  envVar: 'EXPORT_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getAuthenticatedFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many export requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many export requests, please try again later.'
 });
 
-export const responseDeletionLimiter = rateLimit({
+export const responseDeletionLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.RESPONSE_DELETION_RATE_LIMIT, 10) || 100,
+  max: 100,
+  envVar: 'RESPONSE_DELETION_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getUserRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many response deletions, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many response deletions, please try again later.'
 });
 
-export const userResponseReadLimiter = rateLimit({
+export const userResponseReadLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.RESPONSE_READ_RATE_LIMIT, 10) || 120,
+  max: 120,
+  envVar: 'RESPONSE_READ_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getUserRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many response read requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many response read requests, please try again later.'
 });
 
-export const userFileDownloadLimiter = rateLimit({
+export const userFileDownloadLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.FILE_DOWNLOAD_RATE_LIMIT, 10) || 60,
+  max: 60,
+  envVar: 'FILE_DOWNLOAD_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getUserRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many file download requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many file download requests, please try again later.'
 });
 
 import multer from 'multer';
@@ -537,6 +428,13 @@ router.get(
   validateObjectId('formId', 'responseId', 'questionId'),
   userFileDownloadLimiter,
   downloadResponseFile
+);
+router.post(
+  '/:formId/bulk-delete',
+  protect,
+  validateObjectId('formId'),
+  responseDeletionLimiter,
+  withMutationScope(bulkDeleteResponses)
 );
 router.delete(
   '/:formId/:responseId',

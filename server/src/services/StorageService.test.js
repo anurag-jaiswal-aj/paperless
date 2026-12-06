@@ -69,11 +69,7 @@ describe('StorageService and S3StorageProvider', () => {
     it('delegates copyFile to s3Provider', async () => {
       const spy = vi.spyOn(s3Provider, 'copyFile').mockResolvedValueOnce('dest/path.pdf');
       const result = await storageService.copyFile('source/path.pdf', 'dest/path.pdf');
-      expect(spy).toHaveBeenCalledWith(
-        'source/path.pdf',
-        'dest/path.pdf',
-        expect.any(Object)
-      );
+      expect(spy).toHaveBeenCalledWith('source/path.pdf', 'dest/path.pdf', expect.any(Object));
       expect(result).toBe('dest/path.pdf');
     });
 

@@ -20,10 +20,10 @@ describe('CustomSelect Component', () => {
     };
     render(<Wrapper />);
     expect(screen.getByText('Draft')).toBeTruthy();
-    
+
     fireEvent.click(screen.getByRole('combobox'));
     fireEvent.pointerDown(screen.getByText('Published'));
-    
+
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getAllByText('Published').length).toBe(1);
     expect(screen.queryByText('Draft')).toBeNull();
@@ -117,7 +117,9 @@ describe('CustomSelect Component', () => {
 
   it('disabled state prevents interaction', () => {
     const onChangeMock = vi.fn();
-    render(<CustomSelect value="draft" onChange={onChangeMock} options={options} disabled={true} />);
+    render(
+      <CustomSelect value="draft" onChange={onChangeMock} options={options} disabled={true} />
+    );
     const combobox = screen.getByRole('combobox');
     fireEvent.click(combobox);
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -142,11 +144,11 @@ describe('CustomSelect Component', () => {
 
     render(<CustomSelect value="draft" onChange={vi.fn()} options={options} />);
     fireEvent.click(screen.getByRole('combobox'));
-    
+
     const listbox = screen.getByRole('listbox');
     expect(listbox.style.minWidth).toBe('150px');
     expect(listbox.style.width).toBe('max-content');
-    
+
     Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
   });
 
@@ -154,7 +156,9 @@ describe('CustomSelect Component', () => {
     render(<CustomSelect value="draft" onChange={vi.fn()} options={options} />);
     fireEvent.click(screen.getByRole('combobox'));
     const listbox = screen.getByRole('listbox');
-    const draftSpan = Array.from(listbox.querySelectorAll('span')).find(el => el.textContent === 'Draft');
+    const draftSpan = Array.from(listbox.querySelectorAll('span')).find(
+      (el) => el.textContent === 'Draft'
+    );
     expect(draftSpan.className).not.toContain('truncate');
     expect(draftSpan.className).toContain('whitespace-nowrap');
     expect(draftSpan.className).toContain('overflow-visible');
@@ -166,9 +170,9 @@ describe('CustomSelect Component', () => {
     render(<CustomSelect value="draft" onChange={onChangeMock} options={options} />);
     fireEvent.click(screen.getByRole('combobox'));
     const option = screen.getByText('Published');
-    
+
     fireEvent.pointerDown(option);
-    
+
     expect(onChangeMock).toHaveBeenCalledWith('published');
     expect(screen.queryByRole('listbox')).toBeNull();
   });

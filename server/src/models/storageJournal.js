@@ -13,7 +13,8 @@ export const STORAGE_JOURNAL_STATUS = Object.freeze({
   RECONCILING: 'RECONCILING',
   COMMITTED: 'COMMITTED',
   COMPENSATED: 'COMPENSATED',
-  ABANDONED: 'ABANDONED'
+  ABANDONED: 'ABANDONED',
+  DEAD_LETTER: 'DEAD_LETTER'
 });
 
 export const LEGACY_STATUS_MAP = Object.freeze({
@@ -245,7 +246,13 @@ storageJournalSchema.statics.markDispatched = async function (operationId, expec
 storageJournalSchema.statics.confirmOperation = async function (
   operationId,
   expectedEpoch,
-  { etag = null, lockedBy = null, payloadSize = null, payloadHash = null } = {}
+  {
+    etag = null,
+    lockedBy = null,
+    payloadSize = null,
+    payloadHash = null,
+    vacuumAt = undefined
+  } = {}
 ) {
   const filter = {
     operationId,
@@ -279,6 +286,9 @@ storageJournalSchema.statics.confirmOperation = async function (
   if (typeof payloadHash === 'string') {
     setFields.payloadHash = payloadHash;
   }
+  if (vacuumAt !== undefined) {
+    setFields.vacuumAt = vacuumAt;
+  }
 
   const updated = await this.findOneAndUpdate(
     filter,
@@ -289,6 +299,48 @@ storageJournalSchema.statics.confirmOperation = async function (
     { new: true }
   );
   return updated;
+};
+
+storageJournalSchema.statics.markDeadLetter = async function (
+  operationId,
+  expectedEpoch,
+  { errorDetails = null, lockedBy = null, now = new Date() } = {}
+) {
+  const filter = {
+    operationId,
+    status: {
+      $in: [
+        STORAGE_JOURNAL_STATUS.PENDING,
+        STORAGE_JOURNAL_STATUS.CREATED,
+        STORAGE_JOURNAL_STATUS.DISPATCHED,
+        STORAGE_JOURNAL_STATUS.RECONCILING,
+        STORAGE_JOURNAL_STATUS.AMBIGUOUS
+      ]
+    }
+  };
+  if (typeof expectedEpoch === 'number') {
+    filter.epoch = expectedEpoch;
+  }
+  if (lockedBy) {
+    filter.lockedBy = lockedBy;
+  }
+
+  return this.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        status: STORAGE_JOURNAL_STATUS.DEAD_LETTER,
+        quarantinedUntil: null,
+        lockedUntil: null,
+        lockedBy: null,
+        vacuumAt: null,
+        errorDetails,
+        updatedAt: now
+      },
+      $inc: { epoch: 1 }
+    },
+    { new: true }
+  );
 };
 
 storageJournalSchema.statics.markAmbiguous = async function (

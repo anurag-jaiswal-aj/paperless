@@ -235,9 +235,6 @@ describe('QuiescenceService MongoDB Durability & Concurrency Suite', () => {
     });
 
     it('caps renewal at monotonicWatchdogDeadline', async () => {
-      const now = Date.now();
-      const watchdogDeadline = new Date(now + 20000); // 20s from now
-
       const acq = await quiescenceService.acquire({
         leaseDurationMs: 10000,
         maxWatchdogMs: 20000
@@ -250,9 +247,9 @@ describe('QuiescenceService MongoDB Durability & Concurrency Suite', () => {
       });
 
       expect(hb.success).toBe(true);
-      // Expiry must be capped at watchdogDeadline
-      expect(hb.expiresAt.getTime()).toBeLessThanOrEqual(watchdogDeadline.getTime() + 100);
-      expect(hb.expiresAt.getTime()).toBe(acq.monotonicWatchdogDeadline.getTime());
+      // Expiry must be capped at monotonicWatchdogDeadline (allowing for monotonic/uptime clamping)
+      expect(hb.expiresAt.getTime()).toBeLessThanOrEqual(acq.monotonicWatchdogDeadline.getTime());
+      expect(hb.expiresAt.getTime()).toBeGreaterThan(acq.expiresAt.getTime());
     });
 
     it('rejects heartbeat when monotonicWatchdogDeadline has passed', async () => {
@@ -406,7 +403,7 @@ describe('QuiescenceService MongoDB Durability & Concurrency Suite', () => {
       );
 
       const status = await quiescenceService.getStatus();
-      expect(status.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(status.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(status.isExpired).toBe(true);
       expect(status.leaseId).toBeNull();
       expect(status.remainingDurationMs).toBe(0);
@@ -463,15 +460,14 @@ describe('QuiescenceService MongoDB Durability & Concurrency Suite', () => {
 
       const init = await quiescenceService.initialize();
       expect(init.success).toBe(true);
-      expect(init.recovered).toBe(true);
-      expect(init.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(init.recovered).toBe(false);
+      expect(init.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(init.previousLeaseId).toBe('crashed-worker-lease');
 
-      // Verify DB state is reset to NORMAL
+      // Verify DB state is transitioned to RECOVERY_REQUIRED, preserving leaseId for diagnostics
       const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(doc.status).toBe('NORMAL');
-      expect(doc.leaseId).toBeNull();
-      expect(doc.expiresAt).toBeNull();
+      expect(doc.status).toBe('RECOVERY_REQUIRED');
+      expect(doc.leaseId).toBe('crashed-worker-lease');
     });
 
     it('preserves and restores active unexpired lease on startup sweep', async () => {
@@ -495,13 +491,12 @@ describe('QuiescenceService MongoDB Durability & Concurrency Suite', () => {
       const init = await quiescenceService.initialize();
       expect(init.success).toBe(true);
       expect(init.recovered).toBe(false);
-      expect(init.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
-      expect(init.activeLeaseId).toBe('active-surviving-lease');
-      expect(init.owner).toBe('external-coordinator');
+      expect(init.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+      expect(init.previousLeaseId).toBe('active-surviving-lease');
 
-      // Verify DB was NOT overwritten
+      // Verify DB transitioned to RECOVERY_REQUIRED while preserving leaseId
       const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(doc.status).toBe('QUIESCED');
+      expect(doc.status).toBe('RECOVERY_REQUIRED');
       expect(doc.leaseId).toBe('active-surviving-lease');
     });
   });

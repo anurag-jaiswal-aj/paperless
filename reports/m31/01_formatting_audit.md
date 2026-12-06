@@ -1,0 +1,132 @@
+# M31 Formatting Audit (`npm run format:check`)
+
+## Summary
+- **Total failing files**: 118
+- **Clean tracked**: 70
+- **Already modified**: 32
+- **Untracked**: 16
+- **Excluded/Protected check**: `server/src/controllers/storageJournalIntegration.test.js` (0 formatting issues; not modified) and `backup/Dockerfile` (outside `format:check` scope; not modified).
+
+## Clean Tracked Files (70)
+- `client/src/components/CustomSelect.test.jsx`
+- `client/src/components/LandingSectionNav.jsx`
+- `client/src/components/Loader.jsx`
+- `client/src/components/Navbar.jsx`
+- `client/src/components/Navbar.test.jsx`
+- `client/src/components/PencilCursor.jsx`
+- `client/src/components/PencilTrail.jsx`
+- `client/src/index.css`
+- `client/src/pages/ForgotPassword.jsx`
+- `client/src/pages/FormBuilderReorder.test.jsx`
+- `client/src/pages/Home.jsx`
+- `client/src/pages/Login.jsx`
+- `client/src/pages/Register.jsx`
+- `client/src/pages/ResetPassword.jsx`
+- `client/src/store/authSlice.js`
+- `client/src/store/formSlice.js`
+- `client/src/utils/api.test.js`
+- `server/src/config/dockerNetworkConnectivity.test.js`
+- `server/src/controllers/durableDrainVerification.test.js`
+- `server/src/controllers/f05F06RemediationVerification.test.js`
+- `server/src/controllers/fencingVerification.test.js`
+- `server/src/controllers/formsQuestionsFencing.test.js`
+- `server/src/controllers/minioIntegration.test.js`
+- `server/src/controllers/quiescenceAtomicityClosureK14022.test.js`
+- `server/src/controllers/quiescenceClosureK1402.test.js`
+- `server/src/controllers/quiescenceController.js`
+- `server/src/controllers/quiescenceController.test.js`
+- `server/src/controllers/quiescenceMongoDisconnect.test.js`
+- `server/src/controllers/quiescenceRemediation2D1F.test.js`
+- `server/src/controllers/quiescenceSecurityRemediation.test.js`
+- `server/src/controllers/remoteRaceFaultInjection.test.js`
+- `server/src/controllers/responseAnalyticsOptimization.test.js`
+- `server/src/controllers/standaloneFailClosed.test.js`
+- `server/src/controllers/uploadToctouAndProvenance.test.js`
+- `server/src/middleware/authMiddleware.js`
+- `server/src/middleware/ingressGate.js`
+- `server/src/middleware/quiescenceGate.js`
+- `server/src/middleware/trustProxy.test.js`
+- `server/src/models/appWorker.js`
+- `server/src/models/safeTtlConsistency.test.js`
+- `server/src/services/prefixSweepService.js`
+- `server/src/services/reconciliationScheduler.js`
+- `server/src/services/reconciliationScheduler.test.js`
+- `server/src/services/S3StorageProvider.js`
+- `server/src/services/S3StorageProviderMinioConformance.test.js`
+- `server/src/services/storageJournalRetentionMigrationService.js`
+- `server/src/services/storageJournalRetentionMigrationService.test.js`
+- `server/src/services/StorageService.js`
+- `server/src/services/StorageService.test.js`
+- `server/src/services/uploadAdmissionService.js`
+- `server/src/services/uploadAdmissionService.test.js`
+- `server/src/services/workerCoordinationService.js`
+- `server/src/tests/causalFence/ledgerAtomicity.test.js`
+- `server/src/tests/causalFence/publicationIdentity.test.js`
+- `server/src/tests/causalFence/slotCollision.test.js`
+- `server/src/tests/causalFence/workerSafety.test.js`
+- `server/src/testUtils/minioTestHelper.js`
+- `server/src/utils/CoordinatorTask.js`
+- `server/src/utils/dbTransaction.js`
+- `server/src/utils/dbTransaction.test.js`
+- `server/src/utils/docxValidator.js`
+- `server/src/utils/docxValidator.test.js`
+- `server/src/utils/fileCleanup.js`
+- `server/src/utils/fileCleanup.test.js`
+- `server/src/utils/passwordPolicy.js`
+- `server/src/utils/recoveryVerifier.test.js`
+- `server/src/utils/submissionReservationManager.js`
+- `server/src/utils/TaskSettlementToken.js`
+- `server/src/utils/TaskSettlementToken.test.js`
+- `server/src/utils/UnifiedComputePipelineCoordinator.test.js`
+
+## Already Modified Files (32)
+- `client/src/App.jsx`
+- `client/src/components/CustomSelect.jsx`
+- `client/src/pages/Dashboard.jsx`
+- `client/src/pages/FormBuilder.jsx`
+- `client/src/pages/FormBuilder.test.jsx`
+- `client/src/pages/PublicForm.jsx`
+- `client/src/pages/PublicForm.test.jsx`
+- `client/src/pages/Responses.jsx`
+- `client/src/pages/Responses.test.jsx`
+- `server/src/controllers/aiController.js`
+- `server/src/controllers/aiController.test.js`
+- `server/src/controllers/durableS3OrphanRecovery.test.js`
+- `server/src/controllers/durableSubmissionReplicaSet.test.js`
+- `server/src/controllers/formController.js`
+- `server/src/controllers/formController.test.js`
+- `server/src/controllers/quiescenceDisconnectDrain.test.js`
+- `server/src/controllers/quiescenceEventLoopStall.test.js`
+- `server/src/controllers/quiescenceHostSuspend.test.js`
+- `server/src/controllers/quiescenceInitRace.test.js`
+- `server/src/controllers/quiescenceSafetyRemediation.test.js`
+- `server/src/controllers/quiescenceWatchdogRestart.test.js`
+- `server/src/controllers/quiescenceWorkerRace.test.js`
+- `server/src/controllers/responseController.js`
+- `server/src/controllers/responseController.test.js`
+- `server/src/controllers/storageLifecycleMinioE2E.test.js`
+- `server/src/models/storageJournal.js`
+- `server/src/routes/aiRoutes.js`
+- `server/src/routes/formRoutes.js`
+- `server/src/server.js`
+- `server/src/services/AIService.js`
+- `server/src/services/AIService.test.js`
+- `server/src/services/storageReconciliationService.js`
+
+## Untracked Files (16)
+- `client/src/components/ConfirmDialog.jsx`
+- `client/src/components/FilePreviewModal.jsx`
+- `client/src/components/FilePreviewModal.test.jsx`
+- `client/src/context/ToastContext.jsx`
+- `client/src/pages/Dashboard.test.jsx`
+- `client/src/utils/regexSafety.js`
+- `server/src/middleware/rateLimitPolicy.js`
+- `server/src/services/backupTooling.test.js`
+- `server/src/services/configHardening.test.js`
+- `server/src/services/emailLifecycle.js`
+- `server/src/services/emailLifecycle.test.js`
+- `server/src/services/restoreTooling.test.js`
+- `server/src/services/validateStorageJournalProductionEvidence.test.js`
+- `server/src/utils/regexSafety.js`
+- `server/src/utils/regexSafety.test.js`
+- `server/src/utils/searchQuery.test.js`

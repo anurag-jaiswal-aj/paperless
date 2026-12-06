@@ -259,7 +259,9 @@ describe('Phase 2D.1K.9 (Phase K-F): Remote Race, Delay & Fault Injection Suite'
       // S3 contains both keys, but user data is completely uncorrupted
       expect(faultAdapter.store.has(stagingKey1)).toBe(true);
       expect(faultAdapter.store.has(stagingKey2)).toBe(true);
-      expect(faultAdapter.store.get(stagingKey2).buffer.toString()).toBe('Legitimate User Response Content');
+      expect(faultAdapter.store.get(stagingKey2).buffer.toString()).toBe(
+        'Legitimate User Response Content'
+      );
     });
 
     it('A2: Reverse prefix sweep discovers unreferenced late orphan and purges it once age exceeds barrier', async () => {

@@ -50,35 +50,34 @@ const ForgotPassword = () => {
               </div>
             )}
 
-          <div>
-            <label htmlFor="email" className="block mb-2 font-medium">
-              Email
-            </label>
-            <input
-              type="email"
-              id="email"
-              name="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="input"
-              placeholder="you@example.com"
-            />
-          </div>
+            <div>
+              <label htmlFor="email" className="block mb-2 font-medium">
+                Email
+              </label>
+              <input
+                type="email"
+                id="email"
+                name="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="input"
+                placeholder="you@example.com"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn btn-lg w-full btn-primary mt-2"
-          >
-            {loading ? 'Sending...' : 'Send Reset Link'}
-          </button>
-        </form>
+            <button type="submit" disabled={loading} className="btn btn-lg w-full btn-primary mt-2">
+              {loading ? 'Sending...' : 'Send Reset Link'}
+            </button>
+          </form>
         </div>
 
         <p className="text-center mt-8 opacity-70">
           Remember your password?{' '}
-          <Link to="/login" className="font-semibold text-gray-900 dark:text-text-primary hover:underline">
+          <Link
+            to="/login"
+            className="font-semibold text-gray-900 dark:text-text-primary hover:underline"
+          >
             Sign in
           </Link>
         </p>

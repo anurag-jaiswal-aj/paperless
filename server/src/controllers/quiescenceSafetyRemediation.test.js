@@ -8,7 +8,7 @@
  * - Work Package C: Admission Scope & Enforced Single-Instance Quiescence (Section 6.4)
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -26,27 +26,36 @@ import {
   trackMutationOperation,
   resetInFlightMutations
 } from '../middleware/quiescenceGate.js';
-import {
-  ReconciliationScheduler,
-  SCHEDULER_STATE
-} from '../services/reconciliationScheduler.js';
+import { ReconciliationScheduler, SCHEDULER_STATE } from '../services/reconciliationScheduler.js';
 
 describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
   let replSet;
   let app;
   const TEST_BACKUP_TOKEN = 'test-remediation-quiescence-token-xyz';
 
+  beforeAll(async () => {
+    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+    await mongoose.connect(replSet.getUri());
+  });
+
+  afterAll(async () => {
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
+    }
+    if (replSet) {
+      await replSet.stop();
+    }
+  });
+
   beforeEach(async () => {
     process.env.BACKUP_ADMIN_TOKEN = TEST_BACKUP_TOKEN;
     process.env.NODE_ENV = 'test';
-
-    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    await mongoose.connect(replSet.getUri());
 
     resetInFlightMutations();
     quiescenceService.clearMonotonicWatchdog();
 
     // Create fresh singleton
+    await mongoose.connection.db.dropDatabase();
     await BackupLease.deleteMany({});
     await BackupLease.create({
       _id: BACKUP_LEASE_SINGLETON_ID,
@@ -70,12 +79,8 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
   afterEach(async () => {
     resetInFlightMutations();
     quiescenceService.clearMonotonicWatchdog();
-    if (mongoose.connection.readyState !== 0) {
-      await mongoose.disconnect();
-    }
-    if (replSet) {
-      await replSet.stop();
-    }
+    const { getReconciliationScheduler } = await import('../services/reconciliationScheduler.js');
+    await getReconciliationScheduler().stop();
     vi.restoreAllMocks();
   });
 
@@ -85,12 +90,17 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
   describe('Work Package A: Fail-Closed Drain Timeout & Watchdog Handling', () => {
     it('Scenario 1 & 8: Drain timeout leaves admission closed and mutating requests receive 503 RECOVERY_REQUIRED', async () => {
       // 1. Acquire lease into DRAINING
-      const acq = await quiescenceService.acquire({ owner: 'drain-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'drain-tester',
+        leaseDurationMs: 60000
+      });
       expect(acq.success).toBe(true);
 
       // 2. Track an artificial hanging mutation to force drain timeout
       let finishHanging;
-      const hangingPromise = new Promise((r) => { finishHanging = r; });
+      const hangingPromise = new Promise((r) => {
+        finishHanging = r;
+      });
       trackMutationOperation(hangingPromise);
       expect(getInFlightMutationCount()).toBeGreaterThan(0);
 
@@ -127,8 +137,14 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
 
     it('Scenario 2: Watchdog timeout during QUIESCED leaves admission closed and fails closed to RECOVERY_REQUIRED', async () => {
       // 1. Acquire and quiesce
-      const acq = await quiescenceService.acquire({ owner: 'watchdog-tester', leaseDurationMs: 60000 });
-      const quiesceRes = await quiescenceService.markQuiesced({ leaseId: acq.leaseId, enforceDrain: false });
+      const acq = await quiescenceService.acquire({
+        owner: 'watchdog-tester',
+        leaseDurationMs: 60000
+      });
+      const quiesceRes = await quiescenceService.markQuiesced({
+        leaseId: acq.leaseId,
+        enforceDrain: false
+      });
       expect(quiesceRes.success).toBe(true);
 
       // 2. Violate watchdog deadline in DB
@@ -156,7 +172,9 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
       const acq = await quiescenceService.acquire({ owner: 'diag-tester', leaseDurationMs: 60000 });
 
       let releaseOp;
-      const opPromise = new Promise((r) => { releaseOp = r; });
+      const opPromise = new Promise((r) => {
+        releaseOp = r;
+      });
       trackMutationOperation(opPromise);
 
       await quiescenceService.drainInFlight(50, acq.leaseId);
@@ -175,7 +193,9 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     it('Scenario 4 & 5: Idempotent release refusal and CAS rejection while in RECOVERY_REQUIRED', async () => {
       const acq = await quiescenceService.acquire({ owner: 'cas-tester', leaseDurationMs: 60000 });
       let releaseOp;
-      const hungOp = new Promise((r) => { releaseOp = r; });
+      const hungOp = new Promise((r) => {
+        releaseOp = r;
+      });
       trackMutationOperation(hungOp);
       await quiescenceService.drainInFlight(10, acq.leaseId);
       releaseOp();
@@ -196,7 +216,10 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 6: Failed cleanup handling prevents drain and fails closed', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'cleanup-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'cleanup-tester',
+        leaseDurationMs: 60000
+      });
 
       // Seed pending DeletionCleanupJob in database
       const db = mongoose.connection.db;
@@ -220,9 +243,14 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 7: Server restart preserves RECOVERY_REQUIRED status and keeps admission closed', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'restart-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'restart-tester',
+        leaseDurationMs: 60000
+      });
       let releaseOp;
-      const hungOp = new Promise((r) => { releaseOp = r; });
+      const hungOp = new Promise((r) => {
+        releaseOp = r;
+      });
       trackMutationOperation(hungOp);
       await quiescenceService.drainInFlight(10, acq.leaseId);
       releaseOp();
@@ -240,9 +268,14 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 9: Explicit recovery with verified clean drain succeeds and reopens admission', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'recovery-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'recovery-tester',
+        leaseDurationMs: 60000
+      });
       let releaseOp;
-      const hungOp = new Promise((r) => { releaseOp = r; });
+      const hungOp = new Promise((r) => {
+        releaseOp = r;
+      });
       trackMutationOperation(hungOp);
       await quiescenceService.drainInFlight(10, acq.leaseId);
       releaseOp();
@@ -254,7 +287,10 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
       expect(blockedRes.status).toBe(503);
 
       // Perform verified recovery
-      const recRes = await quiescenceService.recoverFromDrainFailure({ force: false, operator: 'admin-alice' });
+      const recRes = await quiescenceService.recoverFromDrainFailure({
+        force: false,
+        operator: 'admin-alice'
+      });
       expect(recRes.success).toBe(true);
       expect(recRes.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
 
@@ -270,9 +306,14 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 10: Invalid recovery attempt while operations are active is rejected', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'invalid-rec-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'invalid-rec-tester',
+        leaseDurationMs: 60000
+      });
       let finishOp;
-      const hungOp = new Promise((r) => { finishOp = r; });
+      const hungOp = new Promise((r) => {
+        finishOp = r;
+      });
       trackMutationOperation(hungOp);
       await quiescenceService.drainInFlight(10, acq.leaseId);
 
@@ -325,9 +366,13 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
 
     it('Scenario 3: Graceful shutdown awaits active in-flight batch', async () => {
       let batchStarted;
-      const batchStartedPromise = new Promise((r) => { batchStarted = r; });
+      const batchStartedPromise = new Promise((r) => {
+        batchStarted = r;
+      });
       let finishBatch;
-      const batchWait = new Promise((r) => { finishBatch = r; });
+      const batchWait = new Promise((r) => {
+        finishBatch = r;
+      });
 
       const mockReconciler = {
         reconcileBatch: vi.fn().mockImplementation(async () => {
@@ -365,9 +410,13 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
 
     it('Scenario 4: Active batch timeout fails shutdown and reports BATCH_DRAIN_TIMEOUT', async () => {
       let batchStarted;
-      const batchStartedPromise = new Promise((r) => { batchStarted = r; });
+      const batchStartedPromise = new Promise((r) => {
+        batchStarted = r;
+      });
       let releaseHung;
-      const hungPromise = new Promise((r) => { releaseHung = r; });
+      const hungPromise = new Promise((r) => {
+        releaseHung = r;
+      });
 
       const mockReconciler = {
         reconcileBatch: vi.fn().mockImplementation(async () => {
@@ -428,11 +477,16 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 8 & 9: Scheduler restarts on valid release to NORMAL, but NOT during RECOVERY_REQUIRED', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'sched-lifecycle-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'sched-lifecycle-tester',
+        leaseDurationMs: 60000
+      });
 
       // Drain times out -> transitions to RECOVERY_REQUIRED
       let hangOp;
-      const hungPromise = new Promise((r) => { hangOp = r; });
+      const hungPromise = new Promise((r) => {
+        hangOp = r;
+      });
       trackMutationOperation(hungPromise);
 
       await quiescenceService.drainInFlight(20, acq.leaseId);
@@ -480,11 +534,24 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
       const now = new Date();
       // Seed two active instances
       await InstanceLease.insertMany([
-        { _id: 'inst_alpha', instanceId: 'inst_alpha', status: 'ACTIVE', expiresAt: new Date(now.getTime() + 60000) },
-        { _id: 'inst_beta', instanceId: 'inst_beta', status: 'ACTIVE', expiresAt: new Date(now.getTime() + 60000) }
+        {
+          _id: 'inst_alpha',
+          instanceId: 'inst_alpha',
+          status: 'ACTIVE',
+          expiresAt: new Date(now.getTime() + 60000)
+        },
+        {
+          _id: 'inst_beta',
+          instanceId: 'inst_beta',
+          status: 'ACTIVE',
+          expiresAt: new Date(now.getTime() + 60000)
+        }
       ]);
 
-      const acqRes = await quiescenceService.acquire({ owner: 'cluster-tester', leaseDurationMs: 60000 });
+      const acqRes = await quiescenceService.acquire({
+        owner: 'cluster-tester',
+        leaseDurationMs: 60000
+      });
       expect(acqRes.success).toBe(false);
       expect(acqRes.reason).toBe('MULTIPLE_INSTANCES_ACTIVE');
       expect(acqRes.message).toMatch(/found 2 active instances/);
@@ -511,7 +578,10 @@ describe('Phase 2D.1K.14.0: Quiescence Safety Remediation Suite', () => {
     });
 
     it('Scenario 10: Concurrent release requests resolve safely via atomic findOneAndUpdate', async () => {
-      const acq = await quiescenceService.acquire({ owner: 'release-cas-tester', leaseDurationMs: 60000 });
+      const acq = await quiescenceService.acquire({
+        owner: 'release-cas-tester',
+        leaseDurationMs: 60000
+      });
       expect(acq.success).toBe(true);
 
       const [rel1, rel2] = await Promise.all([

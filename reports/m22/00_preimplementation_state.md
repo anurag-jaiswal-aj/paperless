@@ -1,0 +1,12 @@
+# M22 Pre-Implementation State
+
+## 1. Protected File Verification
+
+- `PROJECT_CONTEXT_HANDOVER.md` SHA-256: `38ede7a9d36c1bc83b4025c4c87208eb4ad4525de1f94306cbeb19ff5d510084` (verified before any edits).
+
+## 2. Initial Git Working-Tree State
+
+Recorded via `git status --porcelain`:
+- Modified (`M`): `client/src/App.jsx`, `client/src/components/CustomSelect.jsx`, `client/src/pages/Dashboard.jsx`, `client/src/pages/FormBuilder.jsx`, `client/src/pages/FormBuilder.test.jsx`, `client/src/pages/PublicForm.jsx`, `client/src/pages/PublicForm.test.jsx`, `client/src/pages/Responses.jsx`, `client/src/pages/Responses.test.jsx`, `package.json`, `server/src/controllers/aiController.js`, `server/src/controllers/aiController.test.js`, `server/src/controllers/durableS3OrphanRecovery.test.js`, `server/src/controllers/durableSubmissionReplicaSet.test.js`, `server/src/controllers/formController.js`, `server/src/controllers/formController.test.js`, `server/src/controllers/responseController.js`, `server/src/controllers/responseController.test.js`, `server/src/controllers/storageJournalIntegration.test.js`, `server/src/controllers/storageLifecycleMinioE2E.test.js`, `server/src/models/form.js`, `server/src/models/schemaIndexes.test.js`, `server/src/models/storageJournal.js`, `server/src/routes/formRoutes.js`, `server/src/routes/responseRoutes.js`, `server/src/services/AIService.js`, `server/src/services/AIService.test.js`, `server/src/services/securityAuditIntegration.test.js`, `server/src/services/storageReconciliationService.js`
+- Deleted (`D`): `vitest.config.js`
+- Untracked (`??`): `.github/`, `PROJECT_CONTEXT_HANDOVER.md`, `client/src/components/ConfirmDialog.jsx`, `client/src/components/FilePreviewModal.jsx`, `client/src/components/FilePreviewModal.test.jsx`, `client/src/components/M2AccessibilityAndUX.test.jsx`, `client/src/context/`, `client/src/pages/Dashboard.test.jsx`, `client/src/pages/NotFound.jsx`, `client/src/utils/regexSafety.js`, `docs/TESTING.md`, `reports/`, `scripts/validateStorageJournalProductionEvidence.js`, `server/src/services/storageReconciliationService.m17.test.js`, `server/src/services/validateStorageJournalProductionEvidence.test.js`, `server/src/utils/dateRange.js`, `server/src/utils/dateRange.test.js`, `server/src/utils/regexSafety.js`, `server/src/utils/regexSafety.test.js`, `server/src/utils/searchQuery.js`, `server/src/utils/searchQuery.test.js`, `vitest.config.mjs`

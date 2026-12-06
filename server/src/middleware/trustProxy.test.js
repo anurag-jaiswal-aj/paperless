@@ -111,9 +111,7 @@ describe('Trust Proxy and Rate Limiting Security', () => {
       });
 
       // Direct call without secret attempting to spoof X-Forwarded-For
-      const res = await request(app)
-        .get('/api/test-ip')
-        .set('X-Forwarded-For', '1.2.3.4');
+      const res = await request(app).get('/api/test-ip').set('X-Forwarded-For', '1.2.3.4');
 
       expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
@@ -127,9 +125,7 @@ describe('Trust Proxy and Rate Limiting Security', () => {
         enforce: false
       });
 
-      const res = await request(app)
-        .get('/api/test-ip')
-        .set('X-Forwarded-For', '1.2.3.4');
+      const res = await request(app).get('/api/test-ip').set('X-Forwarded-For', '1.2.3.4');
 
       expect(res.status).toBe(200);
       // In Supertest, socket remote address is 127.0.0.1 or ::ffff:127.0.0.1, never 1.2.3.4
@@ -174,9 +170,7 @@ describe('Trust Proxy and Rate Limiting Security', () => {
 
       // Internal container or VPC client at 172.18.0.5 attempts spoofing 1.1.1.1
       // Because default trusted proxies only includes loopback, 172.18.0.5 is UNTRUSTED
-      const res = await request(app)
-        .get('/test-ip')
-        .set('X-Forwarded-For', '1.1.1.1, 172.18.0.5');
+      const res = await request(app).get('/test-ip').set('X-Forwarded-For', '1.1.1.1, 172.18.0.5');
 
       expect(res.status).toBe(200);
       // Stops at untrusted 172.18.0.5, does not adopt 1.1.1.1
@@ -353,9 +347,7 @@ describe('Trust Proxy and Rate Limiting Security', () => {
     it('ignores X-Forwarded-For entirely when trust proxy is false', async () => {
       const app = createTestApp(false);
 
-      const res = await request(app)
-        .get('/test-ip')
-        .set('X-Forwarded-For', '203.0.113.99');
+      const res = await request(app).get('/test-ip').set('X-Forwarded-For', '203.0.113.99');
 
       expect(res.status).toBe(200);
       // When trust proxy is false, req.ip equals socket.remoteAddress (typically 127.0.0.1 in Supertest)
@@ -470,9 +462,7 @@ describe('Trust Proxy and Rate Limiting Security', () => {
         const app = createTestApp(1);
 
         // Nginx strips untrusted client headers and passes single $remote_addr (e.g. 192.168.1.100) via Docker gateway
-        const res = await request(app)
-          .get('/test-ip')
-          .set('X-Forwarded-For', '192.168.1.100');
+        const res = await request(app).get('/test-ip').set('X-Forwarded-For', '192.168.1.100');
 
         expect(res.status).toBe(200);
         expect(res.body.ip).toBe('192.168.1.100');

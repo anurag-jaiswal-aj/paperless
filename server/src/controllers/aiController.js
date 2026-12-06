@@ -3,6 +3,7 @@ import Form from '../models/form.js';
 import Question from '../models/question.js';
 import Response from '../models/response.js';
 import { isValidObjectId } from '../middleware/validateObjectId.js';
+import { buildDateRangeFilter } from '../utils/dateRange.js';
 
 // Helper to apply Paperless domain rules to generated questions
 const sanitizeQuestions = (questions, existingLabels = []) => {
@@ -253,31 +254,23 @@ export const summaryHandler = async (req, res, next) => {
 export const buildSafeResponseDataset = async (form, options = {}) => {
   const { startDate, endDate, maxResponses = 500 } = options;
 
-  // Build query
-  const query = { formId: form._id };
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) {
-      const start = new Date(startDate);
-      if (!isNaN(start.getTime())) query.createdAt.$gte = start;
-    }
-    if (endDate) {
-      const end = new Date(endDate);
-      if (!isNaN(end.getTime())) query.createdAt.$lte = end;
-    }
-    if (Object.keys(query.createdAt).length === 0) {
-      delete query.createdAt;
-    }
+  // Build query (exclude uncommitted pending responses while preserving historical records without commitStatus)
+  const query = { formId: form._id, commitStatus: { $ne: 'pending' } };
+  const { filter: dateFilter, error: dateError } = buildDateRangeFilter(startDate, endDate);
+  if (dateError) {
+    const err = new Error(dateError);
+    err.statusCode = 400;
+    throw err;
+  }
+  if (dateFilter) {
+    query.createdAt = dateFilter;
   }
 
   // Fetch bounded responses
   const parsedLimit = parseInt(maxResponses, 10);
   const limit = Math.min(500, Math.max(1, isNaN(parsedLimit) ? 500 : parsedLimit));
   const [responses, totalMatching] = await Promise.all([
-    Response.find(query)
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(limit)
-      .lean(),
+    Response.find(query).sort({ createdAt: -1, _id: -1 }).limit(limit).lean(),
     typeof Response.countDocuments === 'function'
       ? Response.countDocuments(query)
       : Promise.resolve(0)
@@ -424,8 +417,67 @@ export const responseCategorizeHandler = async (req, res, next) => {
       return res.status(409).json({ success: false, message: 'Form is currently being deleted' });
     }
 
+    let sanitizedCategories = undefined;
+    if (req.body.allowedCategories !== undefined) {
+      const rawCategories = req.body.allowedCategories;
+      if (!Array.isArray(rawCategories)) {
+        return res.status(400).json({
+          success: false,
+          message: 'allowedCategories must be an array of strings'
+        });
+      }
+      if (rawCategories.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'allowedCategories cannot be empty when provided'
+        });
+      }
+      if (rawCategories.length > 15) {
+        return res.status(400).json({
+          success: false,
+          message: 'allowedCategories cannot contain more than 15 categories'
+        });
+      }
+
+      const seen = new Set();
+      sanitizedCategories = [];
+      for (const item of rawCategories) {
+        if (typeof item !== 'string') {
+          return res.status(400).json({
+            success: false,
+            message: 'Each category in allowedCategories must be a string'
+          });
+        }
+        const trimmed = item.trim();
+        if (trimmed.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Category names cannot be empty or whitespace only'
+          });
+        }
+        if (trimmed.length > 50) {
+          return res.status(400).json({
+            success: false,
+            message: 'Category names cannot exceed 50 characters'
+          });
+        }
+        const lowerKey = trimmed.toLowerCase();
+        if (seen.has(lowerKey)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Duplicate categories are not allowed in allowedCategories'
+          });
+        }
+        seen.add(lowerKey);
+        sanitizedCategories.push(trimmed);
+      }
+    }
+
     const filterOptions = { ...(req.query || {}), ...(req.body || {}) };
-    const { dataset, total, totalMatching, responses } = await buildSafeResponseDataset(form, filterOptions);
+    const { dataset, total, totalMatching, responses } = await buildSafeResponseDataset(
+      form,
+      filterOptions
+    );
     if (!dataset) {
       return res.status(200).json({
         success: true,
@@ -438,11 +490,6 @@ export const responseCategorizeHandler = async (req, res, next) => {
       });
     }
 
-    let { allowedCategories } = req.body;
-    if (allowedCategories) {
-      allowedCategories = allowedCategories.slice(0, 15).map((c) => c.slice(0, 50));
-    }
-
     // Strip responseId from prompt to preserve exact prompt structure and token efficiency
     const promptDataset = dataset.map((d) => ({
       index: d.index,
@@ -451,13 +498,14 @@ export const responseCategorizeHandler = async (req, res, next) => {
 
     const catResult = await AIService.categorizeResponses({
       dataset: promptDataset,
-      allowedCategories
+      allowedCategories: sanitizedCategories
     });
 
     // Map indexes to response IDs and build response metadata lookup
     const indexToId = new Map();
     const responseMap = {};
-    const effectiveTotal = typeof totalMatching === 'number' && totalMatching > 0 ? totalMatching : total;
+    const effectiveTotal =
+      typeof totalMatching === 'number' && totalMatching > 0 ? totalMatching : total;
 
     (responses || []).forEach((r, idx) => {
       const idStr = r._id.toString();

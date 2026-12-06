@@ -4,9 +4,32 @@ import fs from 'fs';
  * List of prohibited executable and script extensions within archives.
  */
 const PROHIBITED_EXTENSIONS = new Set([
-  '.exe', '.dll', '.bat', '.cmd', '.sh', '.vbs', '.vbe', '.wsf', '.wsh',
-  '.js', '.jse', '.bin', '.msi', '.com', '.scr', '.pif', '.hta', '.cpl',
-  '.jar', '.ps1', '.psm1', '.inf', '.reg', '.lnk', '.py', '.php'
+  '.exe',
+  '.dll',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.vbs',
+  '.vbe',
+  '.wsf',
+  '.wsh',
+  '.js',
+  '.jse',
+  '.bin',
+  '.msi',
+  '.com',
+  '.scr',
+  '.pif',
+  '.hta',
+  '.cpl',
+  '.jar',
+  '.ps1',
+  '.psm1',
+  '.inf',
+  '.reg',
+  '.lnk',
+  '.py',
+  '.php'
 ]);
 
 const MAX_CD_SIZE = 4 * 1024 * 1024; // 4MB ceiling for Central Directory table of contents
@@ -69,7 +92,10 @@ export const validateDocxZip = (filePath) => {
     }
 
     if (eocdOffsetInSearchBuf === -1) {
-      return { valid: false, reason: 'ZIP End of Central Directory record not found or malformed comment' };
+      return {
+        valid: false,
+        reason: 'ZIP End of Central Directory record not found or malformed comment'
+      };
     }
 
     const totalEntries = searchBuf.readUInt16LE(eocdOffsetInSearchBuf + 10);
@@ -77,7 +103,7 @@ export const validateDocxZip = (filePath) => {
     const cdOffset = searchBuf.readUInt32LE(eocdOffsetInSearchBuf + 16);
 
     // Reject ZIP64 overflow field markers
-    if (totalEntries === 0xFFFF || cdSize === 0xFFFFFFFF || cdOffset === 0xFFFFFFFF) {
+    if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
       return { valid: false, reason: 'ZIP64 archives are not permitted for DOCX documents' };
     }
 
@@ -124,14 +150,26 @@ export const validateDocxZip = (filePath) => {
       }
 
       if (uncompressedSize > MAX_UNCOMPRESSED_ENTRY_SIZE) {
-        return { valid: false, reason: 'Archive entry exceeds maximum allowable uncompressed size' };
+        return {
+          valid: false,
+          reason: 'Archive entry exceeds maximum allowable uncompressed size'
+        };
       }
 
       const rawFilename = cdBuf.toString('utf8', pos + 46, pos + 46 + fnLen);
 
       // Reject null bytes, path traversal sequences, NTFS streams, or absolute paths
-      if (rawFilename.includes('\0') || rawFilename.includes('..') || rawFilename.includes(':') || rawFilename.startsWith('/') || rawFilename.startsWith('\\')) {
-        return { valid: false, reason: `Path traversal or invalid characters in archive entry: ${rawFilename}` };
+      if (
+        rawFilename.includes('\0') ||
+        rawFilename.includes('..') ||
+        rawFilename.includes(':') ||
+        rawFilename.startsWith('/') ||
+        rawFilename.startsWith('\\')
+      ) {
+        return {
+          valid: false,
+          reason: `Path traversal or invalid characters in archive entry: ${rawFilename}`
+        };
       }
 
       const normalizedFilename = rawFilename.replace(/\\/g, '/').toLowerCase();

@@ -38,19 +38,19 @@ const formSlice = createSlice({
       state.forms.unshift(action.payload);
     },
     updateFormInList: (state, action) => {
-      const index = state.forms.findIndex(f => f._id === action.payload._id);
+      const index = state.forms.findIndex((f) => f._id === action.payload._id);
       if (index !== -1) {
         state.forms[index] = action.payload;
       }
     },
     removeForm: (state, action) => {
-      state.forms = state.forms.filter(f => f._id !== action.payload);
+      state.forms = state.forms.filter((f) => f._id !== action.payload);
     },
     addQuestion: (state, action) => {
       state.questions.push(action.payload);
     },
     updateQuestion: (state, action) => {
-      const index = state.questions.findIndex(q => q._id === action.payload._id);
+      const index = state.questions.findIndex((q) => q._id === action.payload._id);
       if (index !== -1) {
         state.questions[index] = action.payload;
       }

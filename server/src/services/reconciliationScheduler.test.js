@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import AppWorker, { APP_WORKER_ROLE, APP_WORKER_STATUS } from '../models/appWorker.js';
-import {
-  ReconciliationScheduler,
-  SCHEDULER_STATE
-} from './reconciliationScheduler.js';
+import { ReconciliationScheduler, SCHEDULER_STATE } from './reconciliationScheduler.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
 import * as workerCoord from './workerCoordinationService.js';
 

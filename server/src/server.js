@@ -36,6 +36,8 @@ import formRoutes from './routes/formRoutes.js';
 import responseRoutes from './routes/responseRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import quiescenceRoutes from './routes/quiescenceRoutes.js';
+import workspaceRoutes from './routes/workspaceRoutes.js';
+import invitationRoutes from './routes/invitationRoutes.js';
 
 // Import middleware
 import { errorHandler, notFound } from './middleware/errorHandler.js';
@@ -132,7 +134,18 @@ const connectDB = async (mongoUri = process.env.MONGO_URI, exitOnError = true, o
     timeoutMS: parseInt(process.env.MONGODB_TIMEOUT_MS, 10) || 10000
   };
 
-  const connectionOptions = { ...defaultOptions, ...options };
+  const { resolveIndexManagementMode, INDEX_MANAGEMENT_MODES } =
+    await import('./migrations/schemaCompatibilityGate.js');
+  const indexMode = resolveIndexManagementMode(
+    options.indexManagementMode ?? process.env.INDEX_MANAGEMENT_MODE
+  );
+  // eslint-disable-next-line no-unused-vars
+  const { indexManagementMode: _indexManagementMode, ...mongooseOptions } = options;
+  const connectionOptions = {
+    ...defaultOptions,
+    ...(indexMode === INDEX_MANAGEMENT_MODES.MANAGED ? { autoIndex: false } : {}),
+    ...mongooseOptions
+  };
 
   try {
     const conn = await mongoose.connect(mongoUri, connectionOptions);
@@ -362,6 +375,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/forms', formRoutes);
 app.use('/api/responses', responseRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/workspaces', workspaceRoutes);
+app.use('/api/invitations', invitationRoutes);
 
 // Root route
 app.get(['/', '/api'], (req, res) => {
@@ -415,7 +430,8 @@ const validateStartupConfig = (env = process.env) => {
       'S3_REGION',
       'S3_BUCKET',
       'S3_ACCESS_KEY_ID',
-      'S3_SECRET_ACCESS_KEY'
+      'S3_SECRET_ACCESS_KEY',
+      'WEBHOOK_ENCRYPTION_KEY'
     ];
     for (const key of requiredEnvs) {
       if (!env[key]) {
@@ -434,6 +450,14 @@ const validateStartupConfig = (env = process.env) => {
     if (env.JWT_SECRET === env.JWT_REFRESH_SECRET) {
       throw new Error(
         'JWT_SECRET and JWT_REFRESH_SECRET must be distinct secrets in production/staging'
+      );
+    }
+    if (
+      typeof env.WEBHOOK_ENCRYPTION_KEY !== 'string' ||
+      env.WEBHOOK_ENCRYPTION_KEY.trim().length < 32
+    ) {
+      throw new Error(
+        'WEBHOOK_ENCRYPTION_KEY must be at least 32 characters long in production/staging'
       );
     }
   }
@@ -741,7 +765,8 @@ const createGracefulShutdown = (
         let scheduler = reconciliationScheduler;
         if (!scheduler) {
           try {
-            const { getReconciliationScheduler } = await import('./services/reconciliationScheduler.js');
+            const { getReconciliationScheduler } =
+              await import('./services/reconciliationScheduler.js');
             scheduler = getReconciliationScheduler();
           } catch {
             // Optional if not loaded
@@ -751,15 +776,41 @@ const createGracefulShutdown = (
         if (scheduler && typeof scheduler.stop === 'function') {
           try {
             await scheduler.stop({ timeoutMs: Math.min(timeoutMs, 5000) });
-            logger.info('✅ Step 5a: Autonomous Reconciliation Scheduler drained & AppWorker lease released.', {
-              event: 'shutdown.step5a_reconciliation_scheduler_stopped'
-            });
+            logger.info(
+              '✅ Step 5a: Autonomous Reconciliation Scheduler drained & AppWorker lease released.',
+              {
+                event: 'shutdown.step5a_reconciliation_scheduler_stopped'
+              }
+            );
           } catch (err) {
             logger.error(`❌ Step 5a failed (Reconciliation scheduler stop): ${err.message}`, err, {
               event: 'shutdown.step5a_failed'
             });
             errors.push(err);
           }
+        }
+
+        try {
+          const { getWebhookDispatcherScheduler } = await import('./services/webhookWorker.js');
+          const webhookScheduler = getWebhookDispatcherScheduler();
+          if (webhookScheduler && typeof webhookScheduler.stop === 'function') {
+            await webhookScheduler.stop({ timeoutMs: Math.min(timeoutMs, 5000) });
+            logger.info(
+              '✅ Step 5a: Webhook Dispatcher Scheduler drained & AppWorker lease released.',
+              {
+                event: 'shutdown.step5a_webhook_scheduler_stopped'
+              }
+            );
+          }
+        } catch (webhookSchedErr) {
+          logger.error(
+            `❌ Step 5a failed (Webhook scheduler stop): ${webhookSchedErr.message}`,
+            webhookSchedErr,
+            {
+              event: 'shutdown.step5a_webhook_failed'
+            }
+          );
+          errors.push(webhookSchedErr);
         }
 
         // Step 5b: Wait for active background recovery / deletion lifecycle tasks before closing DB/storage
@@ -945,7 +996,9 @@ const startServer = async (options = {}) => {
 
   // 2. Connect to database (pass exitOnError=false so startServer routes failures via exitFn / throwOnError)
   try {
-    await connectDB(env.MONGO_URI, false);
+    await connectDB(env.MONGO_URI, false, {
+      indexManagementMode: options.indexManagementMode ?? env.INDEX_MANAGEMENT_MODE
+    });
   } catch (err) {
     logger.fatal(`FATAL ERROR: Database connection failed: ${err.message}`, err, {
       event: 'startup.database_failed'
@@ -984,8 +1037,43 @@ const startServer = async (options = {}) => {
     }
   }
 
+  // 2a-bis. Read-only Startup Schema Compatibility Gate (M52: never runs migrations or mutates DB)
+  if (
+    !options.skipSchemaCompatibilityGate &&
+    (env.NODE_ENV !== 'test' || options.runSchemaCompatibilityGate)
+  ) {
+    try {
+      const { checkSchemaCompatibility } = await import('./migrations/schemaCompatibilityGate.js');
+      const compatResult = await checkSchemaCompatibility({
+        mode: options.schemaCompatibilityMode ?? env.SCHEMA_COMPATIBILITY_MODE,
+        indexManagementMode: options.indexManagementMode ?? env.INDEX_MANAGEMENT_MODE,
+        migrationsDir: options.migrationsDir,
+        connection: mongoose.connection,
+        logger
+      });
+      logger.info(`Schema compatibility gate: ${compatResult.status}`, {
+        event: 'startup.schema_compatibility_checked',
+        status: compatResult.status,
+        mode: compatResult.mode,
+        appliedCount: compatResult.appliedCount
+      });
+    } catch (compatErr) {
+      logger.fatal(`FATAL: Schema compatibility gate failed: ${compatErr.message}`, {
+        event: 'startup.schema_compatibility_failed',
+        code: compatErr.code,
+        error: compatErr.message
+      });
+      if (options.throwOnError) throw compatErr;
+      exitFn(1);
+      return null;
+    }
+  }
+
   // 2b. Distributed quiescence lease initialization & recovery sweep (Fail-Closed Remediation F3 / F4)
-  if (!options.skipRecovery && (env.NODE_ENV !== 'test' || options.runStartupRecovery || options.runQuiescenceInit)) {
+  if (
+    !options.skipRecovery &&
+    (env.NODE_ENV !== 'test' || options.runStartupRecovery || options.runQuiescenceInit)
+  ) {
     try {
       const { initialize: initializeQuiescence } = await import('./services/quiescenceService.js');
       const initResult = await initializeQuiescence({ env });
@@ -1062,9 +1150,7 @@ const startServer = async (options = {}) => {
       reconciliationScheduler = getReconciliationScheduler();
       const schedResult = await reconciliationScheduler.start({
         intervalMs:
-          options.reconciliationIntervalMs ||
-          parseInt(env.RECONCILIATION_INTERVAL_MS, 10) ||
-          30000,
+          options.reconciliationIntervalMs || parseInt(env.RECONCILIATION_INTERVAL_MS, 10) || 30000,
         leaseTtlMs: options.reconciliationLeaseTtlMs || 30000,
         heartbeatIntervalMs: options.reconciliationHeartbeatIntervalMs || 10000,
         limit: options.reconciliationBatchLimit || 50,
@@ -1082,6 +1168,19 @@ const startServer = async (options = {}) => {
         error: schedErr.message
       });
       if (options.throwOnError) throw schedErr;
+    }
+  }
+
+  // 3b. Autonomous Webhook Dispatcher Scheduler (Role: webhook_dispatch)
+  if (!options.skipScheduler && (env.NODE_ENV !== 'test' || options.runWebhookDispatcher)) {
+    try {
+      const { getWebhookDispatcherScheduler } = await import('./services/webhookWorker.js');
+      await getWebhookDispatcherScheduler().start();
+    } catch (webhookSchedErr) {
+      logger.error('Failed to start Webhook Dispatcher Scheduler', webhookSchedErr, {
+        event: 'startup.webhook_scheduler_failed',
+        error: webhookSchedErr.message
+      });
     }
   }
 
@@ -1128,13 +1227,23 @@ const startServer = async (options = {}) => {
         // Ignore if controller could not be queried during teardown
       }
       try {
-        const { waitForActiveWorkerTasks } = await import('./services/workerCoordinationService.js');
+        const { waitForActiveWorkerTasks } =
+          await import('./services/workerCoordinationService.js');
         if (typeof waitForActiveWorkerTasks === 'function') {
           const rem = Math.max(0, deadline - Date.now());
           await waitForActiveWorkerTasks(rem);
         }
       } catch {
         // Ignore if service could not be queried during teardown
+      }
+      try {
+        const { drainEmailTasks } = await import('./services/emailLifecycle.js');
+        if (typeof drainEmailTasks === 'function') {
+          const rem = Math.max(0, deadline - Date.now());
+          await drainEmailTasks(rem);
+        }
+      } catch {
+        // Ignore if emailLifecycle could not be queried during teardown
       }
     },
     exitFn
@@ -1218,7 +1327,8 @@ const startServer = async (options = {}) => {
         try {
           const { registerWorkerTask } = await import('./services/workerCoordinationService.js');
           await registerWorkerTask('periodicRecovery', async () => {
-            const { recoverAbandonedFormDeletions } = await import('./controllers/formController.js');
+            const { recoverAbandonedFormDeletions } =
+              await import('./controllers/formController.js');
             await recoverAbandonedFormDeletions({ signal: recoveryAbortController.signal });
           });
         } catch (err) {

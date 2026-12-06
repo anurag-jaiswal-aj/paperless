@@ -268,6 +268,32 @@ npm run server
 npm run client
 ```
 
+### 5. Self-Hosting with Docker Compose
+
+Run the full Paperless stack (MongoDB replica set, MinIO object storage, backend API, frontend client, and backup sidecar) using Docker Compose:
+
+1. **Prerequisites:** Docker Engine 24+ and Docker Compose v2.
+2. **Create `.env`:** Copy the example environment file and configure your secrets and URLs:
+   ```bash
+   cp .env.example .env
+   ```
+3. **Generate secrets:** Generate cryptographically strong values for `JWT_SECRET`, `JWT_REFRESH_SECRET`, `PAPERLESS_INGRESS_SECRET`, and `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`:
+   ```bash
+   openssl rand -hex 32
+   ```
+4. **Start the stack:**
+   ```bash
+   docker compose up -d
+   ```
+5. **Verify readiness:** Confirm the backend and its dependencies are ready:
+   ```bash
+   curl -fsS http://localhost:8080/api/health/ready
+   ```
+6. **Reverse proxy & HTTPS:** In production, terminate TLS at a reverse proxy (Caddy, Nginx, or Traefik) in front of the `client` service, and set `NODE_ENV=production`, `FRONTEND_URL`, and `TRUSTED_ORIGINS` to your `https://` origin so secure cookies work properly.
+7. **Persistent volumes:** Data is persisted across container restarts in Docker named volumes: `mongo_data` (MongoDB), `minio_data` (MinIO objects), and `backup_spool` (staged backups).
+
+For full operational procedures—including required environment variables, secret rotation, coordinated MongoDB + MinIO backup/restore, upgrades, rollbacks, logs, and graceful shutdown—see the [Self-Hosting Runbook](docs/operations/self-hosting-runbook.md).
+
 ---
 
 ## Testing

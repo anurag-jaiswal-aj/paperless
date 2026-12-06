@@ -1,0 +1,42 @@
+# Phase 2D.1K.14.1.7.6.5 Repository Preflight Baseline
+
+- **Date:** 2026-11-27
+- **Git HEAD:** `16a9b91f7e5e99c111a065b58f2d5cdd7b51b870`
+- **Branch / Upstream:** `origin/main`
+- **Staged Diff (`git diff --cached --stat`):** Empty (0 staged files)
+- **Protected Handover File:** `PROJECT_CONTEXT_HANDOVER.md` (Untracked, SHA-256: `38ede7a9d36c1bc83b4025c4c87208eb4ad4525de1f94306cbeb19ff5d510084`)
+- **Tracked Modified Files (24):**
+  - `docker-compose.yml`
+  - `server/src/controllers/coldStorageBarrierVerification.test.js`
+  - `server/src/controllers/f05F06RemediationVerification.test.js`
+  - `server/src/controllers/fencingVerification.test.js`
+  - `server/src/controllers/formController.js`
+  - `server/src/controllers/quiescenceDisconnectDrain.test.js`
+  - `server/src/controllers/quiescenceRemediation2D1F.test.js`
+  - `server/src/controllers/responseController.js`
+  - `server/src/controllers/standaloneFailClosed.test.js`
+  - `server/src/middleware/quiescenceGate.js`
+  - `server/src/models/response.js`
+  - `server/src/models/storageJournal.js`
+  - `server/src/models/submissionReservation.js`
+  - `server/src/routes/responseRoutes.js`
+  - `server/src/services/S3StorageProvider.js`
+  - `server/src/services/StorageService.js`
+  - `server/src/services/instanceLeaseService.js`
+  - `server/src/services/prefixSweepService.js`
+  - `server/src/services/quiescenceService.js`
+  - `server/src/services/reconciliationScheduler.js`
+  - `server/src/services/storageReconciliationService.js`
+  - `server/src/utils/dbTransaction.js`
+  - `server/src/utils/dbTransaction.test.js`
+  - `server/src/utils/submissionReservationManager.js`
+- **Untracked Paths:**
+  - `PROJECT_CONTEXT_HANDOVER.md`
+  - `reports/`
+  - `server/src/controllers/uploadToctouAndProvenance.test.js`
+  - `server/src/services/causalBarrierService.js`
+  - `server/src/services/uploadAdmissionService.js`
+  - `server/src/services/uploadAdmissionService.test.js`
+  - `server/src/tests/`
+  - `server/src/utils/recoveryVerifier.js`
+  - `server/src/utils/recoveryVerifier.test.js`

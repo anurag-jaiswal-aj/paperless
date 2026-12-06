@@ -42,10 +42,7 @@ import {
   resetLocalLeaseDeadlineForTesting
 } from '../services/instanceLeaseService.js';
 import quiescenceService from '../services/quiescenceService.js';
-import {
-  openMutationAdmission,
-  resetInFlightMutations
-} from '../middleware/quiescenceGate.js';
+import { openMutationAdmission, resetInFlightMutations } from '../middleware/quiescenceGate.js';
 
 describe('Phase 2D.1K.14.0.2.2: Instance Registration & Quiescence Atomicity Closure', () => {
   let replSet;
@@ -310,7 +307,10 @@ describe('Phase 2D.1K.14.0.2.2: Instance Registration & Quiescence Atomicity Clo
     };
 
     try {
-      const res = await acquireInstanceLease({ instanceId: 'inst-net-err', skipHeartbeat: true }).catch((err) => ({
+      const res = await acquireInstanceLease({
+        instanceId: 'inst-net-err',
+        skipHeartbeat: true
+      }).catch((err) => ({
         success: false,
         error: err.message
       }));
@@ -369,7 +369,10 @@ describe('Phase 2D.1K.14.0.2.2: Instance Registration & Quiescence Atomicity Clo
   // SCENARIO H: Registration transaction retries after transient conflict
   // =========================================================================
   it('Scenario H: Registration transaction handles transient conflict and succeeds if system is NORMAL', async () => {
-    const regRes = await acquireInstanceLease({ instanceId: 'inst-retry-success', skipHeartbeat: true });
+    const regRes = await acquireInstanceLease({
+      instanceId: 'inst-retry-success',
+      skipHeartbeat: true
+    });
     expect(regRes.success).toBe(true);
 
     const bDoc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID);
@@ -411,7 +414,10 @@ describe('Phase 2D.1K.14.0.2.2: Instance Registration & Quiescence Atomicity Clo
     );
 
     // 2. Booting application attempts acquireInstanceLease
-    const bootRes = await acquireInstanceLease({ instanceId: 'inst-boot-fail', skipHeartbeat: true });
+    const bootRes = await acquireInstanceLease({
+      instanceId: 'inst-boot-fail',
+      skipHeartbeat: true
+    });
     expect(bootRes.success).toBe(false);
     expect(bootRes.reason).toBe('SYSTEM_QUIESCENCE_ACTIVE');
 

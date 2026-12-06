@@ -132,10 +132,14 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
 
     let writeFinished = false;
     let savedDocId = null;
+    let releaseWrite;
+    const writeGate = new Promise((resolve) => {
+      releaseWrite = resolve;
+    });
 
     app.post('/api/delayed-write', async (req, res) => {
       await trackMutationOperation(async () => {
-        await sleep(350);
+        await writeGate;
         const form = await Form.create({
           title: 'Persisted After Disconnect',
           ownerId: new mongoose.Types.ObjectId()
@@ -178,18 +182,17 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
         return res;
       });
 
-      // At 150ms: Client is disconnected, but DB write is STILL running!
-      await sleep(100);
+      // Client is disconnected, but gated DB write is STILL running!
+      await sleep(50);
       expect(writeFinished).toBe(false);
       expect(drainResolved).toBe(false);
       expect(getInFlightMutationCount()).toBe(1);
       expect(getActiveOperationCount()).toBe(1);
 
-      // Wait for delayed write to finish (around 350ms total)
-      await sleep(300);
-      expect(writeFinished).toBe(true);
-
+      // Release gated write and await bounded drain completion
+      releaseWrite();
       await drainPromise;
+      expect(writeFinished).toBe(true);
       expect(drainResolved).toBe(true);
       expect(getInFlightMutationCount()).toBe(0);
       expect(getActiveOperationCount()).toBe(0);
@@ -409,18 +412,21 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
     app.post('/api/tx-disconnect', async (req, res) => {
       try {
         await trackMutationOperation(async () => {
-          await withRequiredTransaction(async (session) => {
-            const form = new Form({
-              title: 'Transactional Form',
-              ownerId: new mongoose.Types.ObjectId()
-            });
-            await form.save({ session });
-            createdFormId = form._id.toString();
+          await withRequiredTransaction(
+            async (session) => {
+              const form = new Form({
+                title: 'Transactional Form',
+                ownerId: new mongoose.Types.ObjectId()
+              });
+              await form.save({ session });
+              createdFormId = form._id.toString();
 
-            // Simulate transaction processing delay
-            await sleep(250);
-            txCommitted = true;
-          }, { partitionKey: 'test-disconnect-partition' });
+              // Simulate transaction processing delay
+              await sleep(250);
+              txCommitted = true;
+            },
+            { partitionKey: 'test-disconnect-partition' }
+          );
         });
         if (!res.writableEnded) {
           res.status(201).json({ id: createdFormId });
@@ -490,7 +496,7 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
 
     let m1Finished = false; // Disconnect, delayed 300ms
     let m2Finished = false; // Normal connected, 100ms
-    let m3Failed = false;   // Disconnect, fails at 200ms
+    let m3Failed = false; // Disconnect, fails at 200ms
 
     app.post('/api/mutation-1', async (req, res) => {
       await trackMutationOperation(async () => {
@@ -527,9 +533,24 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
 
     try {
       // Launch all 3 concurrently
-      const req1 = http.request({ hostname: '127.0.0.1', port, path: '/api/mutation-1', method: 'POST' });
-      const req2 = http.request({ hostname: '127.0.0.1', port, path: '/api/mutation-2', method: 'POST' });
-      const req3 = http.request({ hostname: '127.0.0.1', port, path: '/api/mutation-3', method: 'POST' });
+      const req1 = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/mutation-1',
+        method: 'POST'
+      });
+      const req2 = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/mutation-2',
+        method: 'POST'
+      });
+      const req3 = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/mutation-3',
+        method: 'POST'
+      });
 
       req1.on('error', () => {});
       req2.on('error', () => {});
@@ -649,10 +670,14 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
 
     let docInserted = false;
     let savedFormId = null;
+    let releaseWrite;
+    const writeGate = new Promise((resolve) => {
+      releaseWrite = resolve;
+    });
 
     app.post('/api/adversarial-backup-race', async (req, res) => {
       await trackMutationOperation(async () => {
-        await sleep(350);
+        await writeGate;
         const form = await Form.create({
           title: 'Must Be Backed Up Safely',
           ownerId: new mongoose.Types.ObjectId()
@@ -703,9 +728,9 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
         return res;
       });
 
-      // 5. Verification at 150ms:
-      // Client is disconnected, but DB insert is STILL executing in background!
-      await sleep(100);
+      // 5. Verification while gated:
+      // Client is disconnected, but DB insert is STILL gated in background!
+      await Promise.resolve();
       expect(docInserted).toBe(false);
       expect(drainFinished).toBe(false);
 
@@ -715,13 +740,13 @@ describe('Phase 4.4 Workstream 2D.1A: HTTP Disconnects & Asynchronous Mutation T
       expect(midLease.status).toBe(BACKUP_LEASE_STATUS.DRAINING);
       expect(midLease.status).not.toBe(BACKUP_LEASE_STATUS.QUIESCED);
 
-      // 6. Wait for DB write to finish (at ~350ms)
-      await sleep(250);
-      expect(docInserted).toBe(true);
+      // 6. Release the write gate so DB write can proceed
+      releaseWrite();
 
       // 7. Drain completes only after async write completed
       const drainResult = await drainPromise;
       expect(drainResult.success).toBe(true);
+      expect(docInserted).toBe(true);
 
       // 8. Now lease safely transitions to QUIESCED
       const quiescedLease = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();

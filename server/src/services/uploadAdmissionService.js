@@ -96,11 +96,21 @@ export class UploadPermit {
     Object.seal(this);
   }
 
-  get permitId() { return this.#permitId; }
-  get acquiredAt() { return this.#acquiredAt; }
-  get waitDurationMs() { return this.#waitDurationMs; }
-  get metadata() { return this.#metadata; }
-  get isReleased() { return this.#released; }
+  get permitId() {
+    return this.#permitId;
+  }
+  get acquiredAt() {
+    return this.#acquiredAt;
+  }
+  get waitDurationMs() {
+    return this.#waitDurationMs;
+  }
+  get metadata() {
+    return this.#metadata;
+  }
+  get isReleased() {
+    return this.#released;
+  }
 
   release() {
     if (this.#released) return false;
@@ -139,12 +149,16 @@ export function parseBoundedInt(val, min, max, defaultVal, name) {
   if (val === undefined || val === null || val === '') return defaultVal;
   const parsed = parseInt(val, 10);
   if (Number.isNaN(parsed) || !Number.isInteger(parsed)) {
-    logger.warn(`[UploadAdmission] Invalid integer for ${name}: "${val}". Falling back to default: ${defaultVal}`);
+    logger.warn(
+      `[UploadAdmission] Invalid integer for ${name}: "${val}". Falling back to default: ${defaultVal}`
+    );
     return defaultVal;
   }
   if (parsed < min || parsed > max) {
     const clamped = Math.max(min, Math.min(max, parsed));
-    logger.warn(`[UploadAdmission] Value out of bounds for ${name}: ${parsed} (allowed: [${min}, ${max}]). Clamped to ${clamped}.`);
+    logger.warn(
+      `[UploadAdmission] Value out of bounds for ${name}: ${parsed} (allowed: [${min}, ${max}]). Clamped to ${clamped}.`
+    );
     return clamped;
   }
   return parsed;
@@ -158,31 +172,41 @@ export function parseBoundedInt(val, min, max, defaultVal, name) {
 export function parseStrictBoundedInt(val, min, max, defaultVal, name) {
   if (val === undefined) return defaultVal;
   if (val === null) {
-    throw new Error(`[UploadAdmission] ${name} cannot be null. Expected an integer in [${min}, ${max}].`);
+    throw new Error(
+      `[UploadAdmission] ${name} cannot be null. Expected an integer in [${min}, ${max}].`
+    );
   }
   let parsed;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (trimmed === '') {
-      throw new Error(`[UploadAdmission] ${name} cannot be empty or whitespace. Expected an integer in [${min}, ${max}].`);
+      throw new Error(
+        `[UploadAdmission] ${name} cannot be empty or whitespace. Expected an integer in [${min}, ${max}].`
+      );
     }
     if (!/^-?\d+$/.test(trimmed)) {
-      throw new Error(`[UploadAdmission] Invalid integer for ${name}: "${val}". Expected an integer in [${min}, ${max}].`);
+      throw new Error(
+        `[UploadAdmission] Invalid integer for ${name}: "${val}". Expected an integer in [${min}, ${max}].`
+      );
     }
     parsed = Number(trimmed);
   } else if (typeof val === 'number') {
     parsed = val;
   } else {
-    throw new Error(`[UploadAdmission] Invalid type for ${name}. Expected an integer in [${min}, ${max}].`);
+    throw new Error(
+      `[UploadAdmission] Invalid type for ${name}. Expected an integer in [${min}, ${max}].`
+    );
   }
 
   if (!Number.isSafeInteger(parsed)) {
-    throw new Error(`[UploadAdmission] ${name} ("${val}") is not a safe integer. Expected an integer in [${min}, ${max}].`);
+    throw new Error(
+      `[UploadAdmission] ${name} ("${val}") is not a safe integer. Expected an integer in [${min}, ${max}].`
+    );
   }
   if (parsed < min || parsed > max) {
     throw new Error(
       `${name} (${parsed}) exceeds or violates the configured resource profile limit [${min}, ${max}]. ` +
-      `Reduce the value or select a separately validated deployment profile.`
+        `Reduce the value or select a separately validated deployment profile.`
     );
   }
   return parsed;
@@ -202,9 +226,16 @@ export class UploadAdmissionService extends EventEmitter {
       UPLOAD_ADMISSION_BOUNDS.DEFAULT_ACTIVE,
       'UPLOAD_ADMISSION_MAX_CONCURRENT'
     );
-    this.maxActive = options.maxActive !== undefined
-      ? parseStrictBoundedInt(options.maxActive, UPLOAD_ADMISSION_BOUNDS.MIN_ACTIVE, UPLOAD_ADMISSION_BOUNDS.MAX_ACTIVE, envActive, 'options.maxActive')
-      : envActive;
+    this.maxActive =
+      options.maxActive !== undefined
+        ? parseStrictBoundedInt(
+            options.maxActive,
+            UPLOAD_ADMISSION_BOUNDS.MIN_ACTIVE,
+            UPLOAD_ADMISSION_BOUNDS.MAX_ACTIVE,
+            envActive,
+            'options.maxActive'
+          )
+        : envActive;
 
     const envQueue = parseStrictBoundedInt(
       process.env.UPLOAD_ADMISSION_MAX_QUEUE_SIZE,
@@ -213,9 +244,16 @@ export class UploadAdmissionService extends EventEmitter {
       UPLOAD_ADMISSION_BOUNDS.DEFAULT_QUEUE,
       'UPLOAD_ADMISSION_MAX_QUEUE_SIZE'
     );
-    this.maxQueue = options.maxQueue !== undefined
-      ? parseStrictBoundedInt(options.maxQueue, UPLOAD_ADMISSION_BOUNDS.MIN_QUEUE, UPLOAD_ADMISSION_BOUNDS.MAX_QUEUE, envQueue, 'options.maxQueue')
-      : envQueue;
+    this.maxQueue =
+      options.maxQueue !== undefined
+        ? parseStrictBoundedInt(
+            options.maxQueue,
+            UPLOAD_ADMISSION_BOUNDS.MIN_QUEUE,
+            UPLOAD_ADMISSION_BOUNDS.MAX_QUEUE,
+            envQueue,
+            'options.maxQueue'
+          )
+        : envQueue;
 
     const envTimeout = parseBoundedInt(
       process.env.UPLOAD_ADMISSION_QUEUE_TIMEOUT_MS,
@@ -224,9 +262,16 @@ export class UploadAdmissionService extends EventEmitter {
       UPLOAD_ADMISSION_BOUNDS.DEFAULT_TIMEOUT_MS,
       'UPLOAD_ADMISSION_QUEUE_TIMEOUT_MS'
     );
-    this.defaultTimeoutMs = options.defaultTimeoutMs !== undefined && options.defaultTimeoutMs !== null
-      ? parseBoundedInt(options.defaultTimeoutMs, UPLOAD_ADMISSION_BOUNDS.MIN_TIMEOUT_MS, UPLOAD_ADMISSION_BOUNDS.MAX_TIMEOUT_MS, envTimeout, 'options.defaultTimeoutMs')
-      : envTimeout;
+    this.defaultTimeoutMs =
+      options.defaultTimeoutMs !== undefined && options.defaultTimeoutMs !== null
+        ? parseBoundedInt(
+            options.defaultTimeoutMs,
+            UPLOAD_ADMISSION_BOUNDS.MIN_TIMEOUT_MS,
+            UPLOAD_ADMISSION_BOUNDS.MAX_TIMEOUT_MS,
+            envTimeout,
+            'options.defaultTimeoutMs'
+          )
+        : envTimeout;
 
     // Concurrency & Queue Accounting
     this.activePermits = 0;
@@ -311,9 +356,8 @@ export class UploadAdmissionService extends EventEmitter {
       }
 
       // Setup Queue Timeout
-      const effectiveTimeout = timeoutMs !== undefined && timeoutMs !== null
-        ? timeoutMs
-        : this.defaultTimeoutMs;
+      const effectiveTimeout =
+        timeoutMs !== undefined && timeoutMs !== null ? timeoutMs : this.defaultTimeoutMs;
 
       if (effectiveTimeout > 0 && Number.isFinite(effectiveTimeout)) {
         node.timeoutId = setTimeout(() => {

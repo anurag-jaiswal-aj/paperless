@@ -22,6 +22,7 @@ import {
 import { submitResponse } from './responseController.js';
 import { SubmissionReservationManager } from '../utils/submissionReservationManager.js';
 import storageService from '../services/StorageService.js';
+import s3Provider from '../services/S3StorageProvider.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
 
@@ -72,17 +73,17 @@ describe('Stage 4.3.5 B1: Durable S3 Orphan Recovery & Post-Cascade Lifecycle (1
 
     activeS3Objects = new Map();
 
-    vi.spyOn(storageService, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
+    vi.spyOn(s3Provider, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
       activeS3Objects.set(key, { mime, timestamp: Date.now() });
-      return key;
+      return { key, etag: '"mock-etag"', size: 128 };
     });
 
-    vi.spyOn(storageService, 'deleteFile').mockImplementation(async (key) => {
+    vi.spyOn(s3Provider, 'deleteFile').mockImplementation(async (key) => {
       activeS3Objects.delete(key);
       return Promise.resolve();
     });
 
-    vi.spyOn(storageService, 'deleteFiles').mockImplementation(async (keys) => {
+    vi.spyOn(s3Provider, 'deleteFiles').mockImplementation(async (keys) => {
       const deletedKeys = [];
       for (const k of keys) {
         activeS3Objects.delete(k);
@@ -91,13 +92,13 @@ describe('Stage 4.3.5 B1: Durable S3 Orphan Recovery & Post-Cascade Lifecycle (1
       return { success: true, deletedKeys, failedKeys: [], totalRequested: keys.length };
     });
 
-    vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
+    vi.spyOn(s3Provider, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
       const obj = activeS3Objects.get(sourceKey);
       activeS3Objects.set(
         destinationKey,
         obj || { mime: 'application/octet-stream', timestamp: Date.now() }
       );
-      return destinationKey;
+      return { key: destinationKey, etag: '"mock-copy-etag"' };
     });
 
     vi.spyOn(storageService, 'listObjectsByPrefix').mockImplementation(async (prefix) => {
@@ -765,21 +766,29 @@ describe('Stage 4.3.5 B1: Durable S3 Orphan Recovery & Post-Cascade Lifecycle (1
 
       // Verify form remains healthy and accepts subsequent submission
       vi.restoreAllMocks();
-      vi.spyOn(storageService, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
+      vi.spyOn(s3Provider, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
         activeS3Objects.set(key, { mime, timestamp: Date.now() });
-        return key;
+        return { key, etag: '"mock-etag"', size: 128 };
       });
-      vi.spyOn(storageService, 'deleteFile').mockImplementation(async (key) => {
+      vi.spyOn(s3Provider, 'deleteFile').mockImplementation(async (key) => {
         activeS3Objects.delete(key);
         return Promise.resolve();
       });
-      vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
+      vi.spyOn(s3Provider, 'deleteFiles').mockImplementation(async (keys) => {
+        const deletedKeys = [];
+        for (const k of keys) {
+          activeS3Objects.delete(k);
+          deletedKeys.push(k);
+        }
+        return { success: true, deletedKeys, failedKeys: [], totalRequested: keys.length };
+      });
+      vi.spyOn(s3Provider, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
         const obj = activeS3Objects.get(sourceKey);
         activeS3Objects.set(
           destinationKey,
           obj || { mime: 'application/octet-stream', timestamp: Date.now() }
         );
-        return destinationKey;
+        return { key: destinationKey, etag: '"mock-copy-etag"' };
       });
 
       const retryRes = await request(app)
@@ -4254,14 +4263,15 @@ describe('Stage 4.3.5 B1: Durable S3 Orphan Recovery & Post-Cascade Lifecycle (1
       const promise1 = heartbeat.renew();
       const promise2 = heartbeat.renew();
 
-      // Only one renewal should be dispatched
-      expect(updateCount).toBe(1);
       // Both promises must reference the same in-flight operation
       expect(promise1).toBe(promise2);
 
       // Resolve update
       resolveFirst();
       await promise1;
+
+      // Only one renewal should be dispatched
+      expect(updateCount).toBe(1);
 
       // 3. Verify stop() halts timers and settles pending work
       heartbeat.start();
@@ -5140,7 +5150,10 @@ describe('Stage 4.3.5 B1: Durable S3 Orphan Recovery & Post-Cascade Lifecycle (1
 
       // Seed 1,500 keys in mock storage
       const totalKeys = 1500;
-      const allKeys = Array.from({ length: totalKeys }, (_, i) => `forms/${deadIdStr}/doc-${i}.pdf`);
+      const allKeys = Array.from(
+        { length: totalKeys },
+        (_, i) => `forms/${deadIdStr}/doc-${i}.pdf`
+      );
       allKeys.forEach((k) => activeS3Objects.set(k, { mime: 'application/pdf' }));
 
       const job = await DeletionCleanupJob.create({

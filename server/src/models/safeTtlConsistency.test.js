@@ -294,7 +294,9 @@ describe('P0-01 / AC-01: Safe MongoDB TTL Consistency and Non-Destructive Invari
         const skew = Math.abs(appTime - localTime.getTime());
 
         if (skew > maxSkewMs) {
-          throw new Error(`CONSISTENCY_PRECONDITION_FAILED: Clock skew ${skew}ms exceeds tolerance ${maxSkewMs}ms`);
+          throw new Error(
+            `CONSISTENCY_PRECONDITION_FAILED: Clock skew ${skew}ms exceeds tolerance ${maxSkewMs}ms`
+          );
         }
         return { ok: true, skew };
       };
@@ -304,7 +306,9 @@ describe('P0-01 / AC-01: Safe MongoDB TTL Consistency and Non-Destructive Invari
       expect(normalResult.ok).toBe(true);
 
       // Skewed conditions: should fail closed
-      await expect(verifyPreconditions(1000, 2500)).rejects.toThrow('CONSISTENCY_PRECONDITION_FAILED');
+      await expect(verifyPreconditions(1000, 2500)).rejects.toThrow(
+        'CONSISTENCY_PRECONDITION_FAILED'
+      );
     });
   });
 });

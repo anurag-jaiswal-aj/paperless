@@ -3,7 +3,7 @@ import request from 'supertest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import User from '../models/user.js';
 import authRoutes from '../routes/authRoutes.js';
 import { csrfProtection } from '../middleware/csrfProtection.js';
@@ -28,7 +28,7 @@ describe('Security Audit Integration Tests', () => {
     process.env.NODE_ENV = 'production';
     process.env.PROGRESSIVE_LOGIN_PROTECTION_ENABLED = 'true';
 
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongoServer.getUri());
 
     app = express();

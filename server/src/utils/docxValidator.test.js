@@ -8,12 +8,12 @@ const crc32 = (buf) => {
   const table = [];
   for (let i = 0; i < 256; i++) {
     let c = i;
-    for (let k = 0; k < 8; k++) c = ((c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1));
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     table[i] = c;
   }
-  let crc = 0 ^ (-1);
-  for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ table[(crc ^ buf[i]) & 0xFF];
-  return (crc ^ (-1)) >>> 0;
+  let crc = 0 ^ -1;
+  for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ table[(crc ^ buf[i]) & 0xff];
+  return (crc ^ -1) >>> 0;
 };
 
 const createZipBuffer = (files) => {
@@ -225,7 +225,11 @@ describe('validateDocxZip', () => {
     fakeEocdWithComment.writeUInt16LE(2, 10);
     fakeEocdWithComment.writeUInt16LE(26, 20); // comment length = 26
     fakeEocdWithComment.writeUInt32LE(0x06054b50, 22 + 2); // Embedded fake EOCD signature inside comment
-    const corruptedZip = Buffer.concat([truncatedZip, fakeEocdWithComment, Buffer.from('extra_trailing_bytes')]);
+    const corruptedZip = Buffer.concat([
+      truncatedZip,
+      fakeEocdWithComment,
+      Buffer.from('extra_trailing_bytes')
+    ]);
     fs.writeFileSync(tmp, corruptedZip);
     try {
       const res = validateDocxZip(tmp);
@@ -245,7 +249,11 @@ describe('validateDocxZip', () => {
     // Inject ZIP64 locator signature 0x07064b50
     const zip64Locator = Buffer.alloc(20);
     zip64Locator.writeUInt32LE(0x07064b50, 0);
-    const zip64Zip = Buffer.concat([validZip.subarray(0, validZip.length - 22), zip64Locator, validZip.subarray(validZip.length - 22)]);
+    const zip64Zip = Buffer.concat([
+      validZip.subarray(0, validZip.length - 22),
+      zip64Locator,
+      validZip.subarray(validZip.length - 22)
+    ]);
     fs.writeFileSync(tmp, zip64Zip);
     try {
       const res = validateDocxZip(tmp);
@@ -306,4 +314,3 @@ describe('validateDocxZip', () => {
     }
   });
 });
-

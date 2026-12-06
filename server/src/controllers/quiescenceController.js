@@ -21,11 +21,7 @@ export const MAX_AUTH_HEADER_LENGTH = 256;
  */
 export const isLegitimateBackupRequest = (req) => {
   const configuredToken = process.env.BACKUP_INTERNAL_TOKEN;
-  if (
-    !configuredToken ||
-    typeof configuredToken !== 'string' ||
-    configuredToken.trim() === ''
-  ) {
+  if (!configuredToken || typeof configuredToken !== 'string' || configuredToken.trim() === '') {
     return false;
   }
 
@@ -72,8 +68,10 @@ export const createQuiescenceRateLimiter = (customOptions = {}) => {
     windowMs: 60 * 1000, // 1 minute window
     max:
       process.env.NODE_ENV === 'test'
-        ? (process.env.QUIESCENCE_RATE_LIMIT ? parseInt(process.env.QUIESCENCE_RATE_LIMIT, 10) : 10000)
-        : (parseInt(process.env.QUIESCENCE_RATE_LIMIT, 10) || 30),
+        ? process.env.QUIESCENCE_RATE_LIMIT
+          ? parseInt(process.env.QUIESCENCE_RATE_LIMIT, 10)
+          : 10000
+        : parseInt(process.env.QUIESCENCE_RATE_LIMIT, 10) || 30,
     keyGenerator: (req) => (req?.ip ? ipKeyGenerator(req.ip) : 'unknown'),
     standardHeaders: true,
     legacyHeaders: false,
@@ -112,11 +110,7 @@ export const validateBackupToken = (req, res, next) => {
   const configuredToken = process.env.BACKUP_INTERNAL_TOKEN;
 
   // Fail closed if BACKUP_INTERNAL_TOKEN is not configured or empty
-  if (
-    !configuredToken ||
-    typeof configuredToken !== 'string' ||
-    configuredToken.trim() === ''
-  ) {
+  if (!configuredToken || typeof configuredToken !== 'string' || configuredToken.trim() === '') {
     logger.warn('Quiescence request rejected: BACKUP_INTERNAL_TOKEN is not configured', {
       event: 'quiescence.auth_disabled',
       path: req.originalUrl || req.path
@@ -137,11 +131,14 @@ export const validateBackupToken = (req, res, next) => {
 
   // Reject oversized Authorization headers immediately before regex evaluation
   if (authHeader.length > MAX_AUTH_HEADER_LENGTH) {
-    logger.warn('Quiescence request rejected: Authorization header exceeds maximum allowed length', {
-      event: 'quiescence.auth_header_oversized',
-      path: req.originalUrl || req.path,
-      length: authHeader.length
-    });
+    logger.warn(
+      'Quiescence request rejected: Authorization header exceeds maximum allowed length',
+      {
+        event: 'quiescence.auth_header_oversized',
+        path: req.originalUrl || req.path,
+        length: authHeader.length
+      }
+    );
     return res.status(401).json({
       success: false,
       message: 'Unauthorized: Missing or invalid authorization token'
@@ -196,8 +193,7 @@ export const validateBackupToken = (req, res, next) => {
  */
 export const acquireLeaseHandler = async (req, res, next) => {
   try {
-    const { owner, leaseDurationMs, initialLeaseMs, maxWatchdogMs, initialStatus } =
-      req.body || {};
+    const { owner, leaseDurationMs, initialLeaseMs, maxWatchdogMs, initialStatus } = req.body || {};
 
     const maxWatchdogCeiling =
       parseInt(process.env.MAX_WATCHDOG_LEASE_MS, 10) ||
@@ -415,7 +411,8 @@ export const drainInFlightHandler = async (req, res, next) => {
         isDrained: false,
         status: 'DRAINING',
         reason: 'DRAIN_TIMEOUT',
-        message: 'Timed out waiting for in-flight operations to drain; lease remains in DRAINING status'
+        message:
+          'Timed out waiting for in-flight operations to drain; lease remains in DRAINING status'
       });
     }
   } catch (err) {

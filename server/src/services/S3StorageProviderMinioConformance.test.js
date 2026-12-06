@@ -134,7 +134,11 @@ describe('S3StorageProvider - MinIO Live Integration & API Conformance (Phase 2D
       if (!minioAvailable) return;
       for (let i = 1; i <= totalItems; i++) {
         const key = `${prefix}doc-${String(i).padStart(2, '0')}.dat`;
-        await provider.uploadBuffer(key, Buffer.from(`Payload number ${i}`), 'application/octet-stream');
+        await provider.uploadBuffer(
+          key,
+          Buffer.from(`Payload number ${i}`),
+          'application/octet-stream'
+        );
         uploadedKeys.push(key);
       }
     });
@@ -238,14 +242,18 @@ describe('S3StorageProvider - MinIO Live Integration & API Conformance (Phase 2D
 
       // 2. Verify listMultipartUploads detects the active upload (both string prefix and options signature)
       const listStringPrefix = await provider.listMultipartUploads('staging/');
-      const foundInString = listStringPrefix.uploads.find((u) => u.key === multipartKey && u.uploadId === uploadId);
+      const foundInString = listStringPrefix.uploads.find(
+        (u) => u.key === multipartKey && u.uploadId === uploadId
+      );
       expect(foundInString).toBeDefined();
       expect(foundInString.key).toBe(multipartKey);
       expect(foundInString.uploadId).toBe(uploadId);
       expect(foundInString.initiated).toBeInstanceOf(Date);
 
       const listOptionsPrefix = await provider.listMultipartUploads({ prefix: 'staging/' });
-      const foundInOptions = listOptionsPrefix.uploads.find((u) => u.key === multipartKey && u.uploadId === uploadId);
+      const foundInOptions = listOptionsPrefix.uploads.find(
+        (u) => u.key === multipartKey && u.uploadId === uploadId
+      );
       expect(foundInOptions).toBeDefined();
 
       // 3. Abort the multipart upload

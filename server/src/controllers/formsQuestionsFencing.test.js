@@ -11,10 +11,7 @@ import InstanceLease, { InstanceLeaseSlot } from '../models/instanceLease.js';
 import formRoutes from '../routes/formRoutes.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
-import {
-  ensureSlotsExist,
-  acquireInstanceLease
-} from '../services/instanceLeaseService.js';
+import { ensureSlotsExist, acquireInstanceLease } from '../services/instanceLeaseService.js';
 import { withRequiredTransaction, computeDesignatedSlotId } from '../utils/dbTransaction.js';
 
 let mongoServer;
@@ -110,19 +107,22 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
 
     it('rolls back form creation completely if transaction aborts', async () => {
       await expect(
-        withRequiredTransaction(async (session) => {
-          await Form.create(
-            [
-              {
-                ownerId: testUser._id,
-                title: 'Aborted Form',
-                status: 'draft'
-              }
-            ],
-            { session }
-          );
-          throw new Error('INJECTED_ABORT_FOR_TEST');
-        }, { partitionKey: testUser._id.toString() })
+        withRequiredTransaction(
+          async (session) => {
+            await Form.create(
+              [
+                {
+                  ownerId: testUser._id,
+                  title: 'Aborted Form',
+                  status: 'draft'
+                }
+              ],
+              { session }
+            );
+            throw new Error('INJECTED_ABORT_FOR_TEST');
+          },
+          { partitionKey: testUser._id.toString() }
+        )
       ).rejects.toThrow('INJECTED_ABORT_FOR_TEST');
 
       const found = await Form.findOne({ title: 'Aborted Form' });
@@ -222,14 +222,17 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
       });
 
       await expect(
-        withRequiredTransaction(async (session) => {
-          await Form.findByIdAndUpdate(
-            form._id,
-            { $set: { title: 'Tainted Title' }, $inc: { version: 1 } },
-            { session }
-          );
-          throw new Error('SIMULATED_TRANSACTION_FAILURE');
-        }, { partitionKey: form._id.toString() })
+        withRequiredTransaction(
+          async (session) => {
+            await Form.findByIdAndUpdate(
+              form._id,
+              { $set: { title: 'Tainted Title' }, $inc: { version: 1 } },
+              { session }
+            );
+            throw new Error('SIMULATED_TRANSACTION_FAILURE');
+          },
+          { partitionKey: form._id.toString() }
+        )
       ).rejects.toThrow('SIMULATED_TRANSACTION_FAILURE');
 
       const reloaded = await Form.findById(form._id);
@@ -305,15 +308,18 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
       });
 
       await expect(
-        withRequiredTransaction(async (session) => {
-          await Form.findByIdAndUpdate(
-            form._id,
-            { $inc: { nextQuestionOrder: 1, lifecycleVersion: 1 } },
-            { session }
-          );
-          // Injected failure
-          throw new Error('QUESTION_INSERT_FAILED');
-        }, { partitionKey: form._id.toString() })
+        withRequiredTransaction(
+          async (session) => {
+            await Form.findByIdAndUpdate(
+              form._id,
+              { $inc: { nextQuestionOrder: 1, lifecycleVersion: 1 } },
+              { session }
+            );
+            // Injected failure
+            throw new Error('QUESTION_INSERT_FAILED');
+          },
+          { partitionKey: form._id.toString() }
+        )
       ).rejects.toThrow('QUESTION_INSERT_FAILED');
 
       const reloaded = await Form.findById(form._id);
@@ -470,15 +476,18 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
       });
 
       await expect(
-        withRequiredTransaction(async (session) => {
-          await Question.updateMany(
-            { formId: form._id, 'visibilityRule.targetQuestionId': q1._id },
-            { $set: { visibilityRule: null } },
-            { session }
-          );
-          await Question.deleteOne({ _id: q1._id }, { session });
-          throw new Error('SIMULATED_DELETE_FAIL');
-        }, { partitionKey: form._id.toString() })
+        withRequiredTransaction(
+          async (session) => {
+            await Question.updateMany(
+              { formId: form._id, 'visibilityRule.targetQuestionId': q1._id },
+              { $set: { visibilityRule: null } },
+              { session }
+            );
+            await Question.deleteOne({ _id: q1._id }, { session });
+            throw new Error('SIMULATED_DELETE_FAIL');
+          },
+          { partitionKey: form._id.toString() }
+        )
       ).rejects.toThrow('SIMULATED_DELETE_FAIL');
 
       // q1 must still exist
@@ -504,8 +513,18 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
         status: 'draft'
       });
 
-      const q1 = await Question.create({ formId: form._id, type: 'short_text', label: 'Q1', order: 0 });
-      const q2 = await Question.create({ formId: form._id, type: 'short_text', label: 'Q2', order: 1 });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Q1',
+        order: 0
+      });
+      const q2 = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Q2',
+        order: 1
+      });
 
       const res = await request(app)
         .put(`/api/forms/${form._id}/questions/reorder`)
@@ -538,7 +557,12 @@ describe('Phase K-B: Forms and Questions Transactional Fencing Test Suite', () =
         status: 'draft'
       });
 
-      const q1 = await Question.create({ formId: form._id, type: 'short_text', label: 'Q1', order: 0 });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'short_text',
+        label: 'Q1',
+        order: 0
+      });
 
       const res = await request(app)
         .put(`/api/forms/${form._id}/questions/reorder`)

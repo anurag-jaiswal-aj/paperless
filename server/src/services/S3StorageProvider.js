@@ -137,9 +137,7 @@ class S3StorageProvider {
           fileBuffer.destroy();
         }
         const mockEtag = '"mock-etag-' + Date.now() + '"';
-        return options.returnMetadata
-          ? { key: path, etag: mockEtag }
-          : `mock-s3-url/${path}`;
+        return options.returnMetadata ? { key: path, etag: mockEtag } : `mock-s3-url/${path}`;
       }
       throw this.initError || new Error('S3 storage client is not configured');
     }
@@ -158,9 +156,7 @@ class S3StorageProvider {
       });
 
       const response = await this.client.send(command, { abortSignal: signal });
-      return options.returnMetadata
-        ? { key: path, etag: response?.ETag }
-        : path;
+      return options.returnMetadata ? { key: path, etag: response?.ETag } : path;
     } finally {
       cleanup();
     }

@@ -70,7 +70,9 @@ describe('Phase 4.4 Workstream 2D.1F: Correctness & Remediation Test Suite', () 
     });
 
     it('POST /drain with timeoutMs: 0 returns 202 Accepted when operations are still in flight', async () => {
-      const acquireResult = await quiescenceService.acquire({ initialStatus: BACKUP_LEASE_STATUS.DRAINING });
+      const acquireResult = await quiescenceService.acquire({
+        initialStatus: BACKUP_LEASE_STATUS.DRAINING
+      });
       expect(acquireResult.success).toBe(true);
 
       // Simulate in-flight operation
@@ -96,7 +98,9 @@ describe('Phase 4.4 Workstream 2D.1F: Correctness & Remediation Test Suite', () 
     });
 
     it('POST /drain completes drain and auto-transitions to QUIESCED with 200 OK', async () => {
-      const acquireResult = await quiescenceService.acquire({ initialStatus: BACKUP_LEASE_STATUS.DRAINING });
+      const acquireResult = await quiescenceService.acquire({
+        initialStatus: BACKUP_LEASE_STATUS.DRAINING
+      });
       expect(acquireResult.success).toBe(true);
 
       // System has no in-flight operations: drain succeeds immediately
@@ -117,7 +121,9 @@ describe('Phase 4.4 Workstream 2D.1F: Correctness & Remediation Test Suite', () 
     });
 
     it('POST /quiesce refuses transition with 504 DRAIN_PENDING if operations cannot drain', async () => {
-      const acquireResult = await quiescenceService.acquire({ initialStatus: BACKUP_LEASE_STATUS.DRAINING });
+      const acquireResult = await quiescenceService.acquire({
+        initialStatus: BACKUP_LEASE_STATUS.DRAINING
+      });
       expect(acquireResult.success).toBe(true);
 
       // Create an unresolved operation that outlasts the drain timeout
@@ -231,11 +237,14 @@ describe('Phase 4.4 Workstream 2D.1F: Correctness & Remediation Test Suite', () 
       instanceLeaseService.setLocalLeaseDeadlineForTesting(performance.now() + 5000);
 
       await expect(
-        withRequiredTransaction(async () => {
-          // Simulate sudden lease expiration mid-transaction
-          instanceLeaseService.setLocalLeaseDeadlineForTesting(performance.now() - 100);
-          return 'done';
-        }, { partitionKey: 'test-blk04-fence' })
+        withRequiredTransaction(
+          async () => {
+            // Simulate sudden lease expiration mid-transaction
+            instanceLeaseService.setLocalLeaseDeadlineForTesting(performance.now() - 100);
+            return 'done';
+          },
+          { partitionKey: 'test-blk04-fence' }
+        )
       ).rejects.toThrow('Instance lease expired during transaction execution');
     });
 
@@ -251,12 +260,18 @@ describe('Phase 4.4 Workstream 2D.1F: Correctness & Remediation Test Suite', () 
 
   describe('Conservative Failover (Option B) & Quarantine Cooldown Buffer', () => {
     it('permits immediate takeover if previous instance released cleanly', async () => {
-      const first = await instanceLeaseService.acquireInstanceLease({ instanceId: 'inst-clean-1', skipHeartbeat: true });
+      const first = await instanceLeaseService.acquireInstanceLease({
+        instanceId: 'inst-clean-1',
+        skipHeartbeat: true
+      });
       expect(first.success).toBe(true);
 
       await instanceLeaseService.releaseInstanceLease('inst-clean-1');
 
-      const second = await instanceLeaseService.acquireInstanceLease({ instanceId: 'inst-clean-2', skipHeartbeat: true });
+      const second = await instanceLeaseService.acquireInstanceLease({
+        instanceId: 'inst-clean-2',
+        skipHeartbeat: true
+      });
       expect(second.success).toBe(true);
       expect(second.instanceId).toBe('inst-clean-2');
     });

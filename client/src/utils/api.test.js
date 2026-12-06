@@ -217,7 +217,9 @@ describe('API Client and Token Refresh Interceptor', () => {
       return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
     };
 
-    await expect(api.post('/api/auth/login', { email: 'test@example.com', password: 'wrong' })).rejects.toThrow();
+    await expect(
+      api.post('/api/auth/login', { email: 'test@example.com', password: 'wrong' })
+    ).rejects.toThrow();
     expect(refreshCalled).toBe(false);
     expect(window.location.href).toBe('http://localhost:5173/dashboard');
   });
@@ -455,10 +457,7 @@ describe('API Client and Token Refresh Interceptor', () => {
     const formsPromise = api.get('/api/forms');
     const responsesPromise = api.get('/api/responses');
 
-    const [formsRes, responsesResult] = await Promise.allSettled([
-      formsPromise,
-      responsesPromise
-    ]);
+    const [formsRes, responsesResult] = await Promise.allSettled([formsPromise, responsesPromise]);
 
     expect(formsRes.status).toBe('fulfilled');
     expect(formsRes.value.data.data).toBe('forms-ok');
@@ -647,9 +646,7 @@ describe('API Client and Token Refresh Interceptor', () => {
 
     broadcastAuthLogout();
 
-    expect(listener).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'LOGOUT' })
-    );
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: 'LOGOUT' }));
     expect(localStorage.getItem('user')).toBeNull();
     expect(getActiveSessionId()).toBeNull();
 
@@ -744,9 +741,7 @@ describe('API Client and Token Refresh Interceptor', () => {
       })
     );
 
-    expect(listener).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'LOGOUT' })
-    );
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: 'LOGOUT' }));
     expect(localStorage.getItem('user')).toBeNull();
 
     unsubscribe();
@@ -761,9 +756,9 @@ describe('API Client and Token Refresh Interceptor', () => {
     });
 
     it('prefers VITE_BACKEND_URL or VITE_API_URL when explicitly specified', () => {
-      expect(
-        resolveApiBaseUrl({ VITE_API_URL: 'https://api.paperless.example.com' })
-      ).toBe('https://api.paperless.example.com');
+      expect(resolveApiBaseUrl({ VITE_API_URL: 'https://api.paperless.example.com' })).toBe(
+        'https://api.paperless.example.com'
+      );
 
       expect(
         resolveApiBaseUrl({
@@ -774,9 +769,9 @@ describe('API Client and Token Refresh Interceptor', () => {
     });
 
     it('trims whitespace around configured URL', () => {
-      expect(
-        resolveApiBaseUrl({ VITE_API_URL: '  https://custom.api.com  ' })
-      ).toBe('https://custom.api.com');
+      expect(resolveApiBaseUrl({ VITE_API_URL: '  https://custom.api.com  ' })).toBe(
+        'https://custom.api.com'
+      );
     });
 
     it('current module exports default API_URL without hardcoded localhost:5001 fallback', () => {
@@ -784,4 +779,3 @@ describe('API Client and Token Refresh Interceptor', () => {
     });
   });
 });
-

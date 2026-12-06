@@ -100,13 +100,23 @@ async function acquireMigrationLease({ ownerId, migrationId, leaseTtlMs }) {
   );
 
   if (!lease || lease.ownerId !== ownerId || lease.fenceEpoch !== nextEpoch) {
-    throw new MigrationLeaseError('Failed to acquire migration lease due to concurrent contention.', 'LEASE_CONTENTION');
+    throw new MigrationLeaseError(
+      'Failed to acquire migration lease due to concurrent contention.',
+      'LEASE_CONTENTION'
+    );
   }
 
   return lease;
 }
 
-async function renewMigrationLease({ ownerId, fenceEpoch, leaseTtlMs, lastProcessedId, batchesDelta, verifiedDelta }) {
+async function renewMigrationLease({
+  ownerId,
+  fenceEpoch,
+  leaseTtlMs,
+  lastProcessedId,
+  batchesDelta,
+  verifiedDelta
+}) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + leaseTtlMs);
   const updated = await StorageJournalMigrationLease.findOneAndUpdate(
@@ -175,7 +185,10 @@ export async function runStorageJournalRetentionMigration(options = {}) {
   const batchSize = validateBatchSize(options.batchSize);
   const db = mongoose.connection?.db;
   if (!db) {
-    throw new MigrationSafeguardError('Mongoose connection is not established.', 'DB_NOT_CONNECTED');
+    throw new MigrationSafeguardError(
+      'Mongoose connection is not established.',
+      'DB_NOT_CONNECTED'
+    );
   }
 
   const { actualDbName } = await verifyTargetCollectionAndIndex(db);
@@ -202,7 +215,8 @@ export async function runStorageJournalRetentionMigration(options = {}) {
       vacuumAt: { $ne: null, $not: { $type: 'date' } }
     });
 
-    const ledgerExists = (await db.listCollections({ name: 'storage_journal_migration_ledger' }).toArray()).length > 0;
+    const ledgerExists =
+      (await db.listCollections({ name: 'storage_journal_migration_ledger' }).toArray()).length > 0;
     const existingLedgerCount = ledgerExists
       ? await db.collection('storage_journal_migration_ledger').countDocuments({})
       : 0;
@@ -229,8 +243,15 @@ export async function runStorageJournalRetentionMigration(options = {}) {
       'DATABASE_MISMATCH'
     );
   }
-  if (!options.migrationId || typeof options.migrationId !== 'string' || options.migrationId.trim() === '') {
-    throw new MigrationSafeguardError('migrationId is required in APPLY mode.', 'MIGRATION_ID_REQUIRED');
+  if (
+    !options.migrationId ||
+    typeof options.migrationId !== 'string' ||
+    options.migrationId.trim() === ''
+  ) {
+    throw new MigrationSafeguardError(
+      'migrationId is required in APPLY mode.',
+      'MIGRATION_ID_REQUIRED'
+    );
   }
   if (options.targetCollection !== TARGET_COLLECTION) {
     throw new MigrationSafeguardError(
@@ -250,7 +271,11 @@ export async function runStorageJournalRetentionMigration(options = {}) {
 
   const ownerId = options.ownerId || `migration-${crypto.randomUUID()}`;
   const leaseTtlMs = options.leaseTtlMs || DEFAULT_LEASE_TTL_MS;
-  const lease = await acquireMigrationLease({ ownerId, migrationId: options.migrationId, leaseTtlMs });
+  const lease = await acquireMigrationLease({
+    ownerId,
+    migrationId: options.migrationId,
+    leaseTtlMs
+  });
 
   const skippedIds = [];
   let lastProcessedId = options.lastProcessedId || null;
@@ -269,11 +294,19 @@ export async function runStorageJournalRetentionMigration(options = {}) {
       };
 
       // Prioritize expired / imminent vacuumAt records first
-      const batch = await StorageJournal.find(query).sort({ vacuumAt: 1, _id: 1 }).limit(batchSize).lean();
+      const batch = await StorageJournal.find(query)
+        .sort({ vacuumAt: 1, _id: 1 })
+        .limit(batchSize)
+        .lean();
       if (batch.length === 0) break;
 
       if (typeof options.onBeforeBatch === 'function') {
-        await options.onBeforeBatch({ batchIndex: batchesCompleted, batch, ownerId, fenceEpoch: lease.fenceEpoch });
+        await options.onBeforeBatch({
+          batchIndex: batchesCompleted,
+          batch,
+          ownerId,
+          fenceEpoch: lease.fenceEpoch
+        });
       }
 
       const { migratedIds, batchSkippedIds } = await runLeaseFencedTransaction(async (session) => {
@@ -295,7 +328,10 @@ export async function runStorageJournalRetentionMigration(options = {}) {
         );
 
         if (leaseFenceRes.matchedCount !== 1) {
-          throw new MigrationLeaseError('Migration lease lost before transaction commit.', 'LEASE_LOST');
+          throw new MigrationLeaseError(
+            'Migration lease lost before transaction commit.',
+            'LEASE_LOST'
+          );
         }
 
         const txMigratedIds = [];

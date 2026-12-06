@@ -780,12 +780,17 @@ describe('Phase 2D.1K.11: F-05 & F-06 Remediation & Closure Verification Suite',
 
       // Simulate an active in-flight transaction using withRequiredTransaction
       let drainResultDuringTx;
-      await withRequiredTransaction(async () => {
-        expect(getInFlightTransactionCount()).toBeGreaterThanOrEqual(1);
+      await withRequiredTransaction(
+        async () => {
+          expect(getInFlightTransactionCount()).toBeGreaterThanOrEqual(1);
 
-        // Check drain while transaction is actively executing
-        drainResultDuringTx = await quiescenceService.checkDurableDatastoreDrain({ strict: true });
-      }, { partitionKey: 'test-f05-drain' });
+          // Check drain while transaction is actively executing
+          drainResultDuringTx = await quiescenceService.checkDurableDatastoreDrain({
+            strict: true
+          });
+        },
+        { partitionKey: 'test-f05-drain' }
+      );
 
       expect(drainResultDuringTx.isDrained).toBe(false);
       expect(drainResultDuringTx.reason).toBe('DRAIN_PENDING');

@@ -1,0 +1,24 @@
+# Deliverable 17: `formal_invariant_reassessment.md`
+# Phase 2D.1K.14.1.7.1 — Formal Reassessment of Invariants INV-F01 through INV-F12
+
+**Document ID:** `formal_invariant_reassessment.md`  
+**Status:** **`6 FAILED / 3 CONDITIONALLY VERIFIED / 3 VERIFIED`**  
+
+---
+
+## 1. Master Invariant Status Table
+
+| ID | Formal Invariant | Status | Governing Reason (`SOURCE-VERIFIED`) |
+|---|---|---|---|
+| **INV-F01** | **Shared document:** Every publication and corresponding barrier mutate the exact same fence document. | **`FAILED`** | Publication mutates `InstanceLeaseSlot` (`slot_0..15`); `causalBarrierService` mutates `AppWorker` (`app_workers`). Zero shared document intersection (`COUNTEREXAMPLE`). |
+| **INV-F02** | **Transactional fence:** Publication fence mutation is atomic with publication and its recovery event. | **`FAILED`** | `verifyTransactionalFence` (`slot_0..15`) is in-tx with `Response.create`, **but** `StorageJournal.commitInTransaction` (`responseController.js:777`) ignores `matchedCount === 0`, no permanent recovery ledger exists, and `verifyTransactionalFence` short-circuits if `activeInstanceId === null`. |
+| **INV-F03** | **Retry invalidation:** Callback retry cannot publish after a successful barrier invalidates its attempt. | **`FAILED`** | `responseController.js:734` omits `expectedGeneration` when calling `markCommitting`, allowing retries to adopt updated `barrierGeneration` (`COUNTEREXAMPLE`). |
+| **INV-F04** | **Causal visibility:** Successful barrier followed by primary majority read cannot miss committed publication. | **`FAILED`** | `PrefixSweepService` and `sweepAbandonedReservations` establish **no** causal barrier; `sweepAbandonedReservations` (`927, 1043`) omits `primary`/`majority`; `startSession` failure fails open (`causalBarrierService.js:70-76`). |
+| **INV-F05** | **No false abort:** Committed publication is never classified as aborted. | **`FAILED`** | `sweepAbandonedReservations` (`1043`) checks `Response.exists` without `primary`/`majority`/causal session; a lagging secondary read can classify a committed `Response`'s `promotedKeys` as uncommitted and delete them (`1096`). |
+| **INV-F06** | **No false commit:** Aborted publication is never classified as committed. | **`CONDITIONALLY VERIFIED`** | `withRequiredTransaction` enforces `snapshot` + `w: 'majority'` and rolls back `Response.create` on abort. Conditional on `activeInstanceId !== null` and `verifyTransactionalFence` not short-circuiting. |
+| **INV-F07** | **Unknown preservation:** Ambiguous barrier or commit remains unknown until sufficient evidence exists. | **`FAILED`** | `isUnknownTransactionCommitResult` misses `MongoOperationTimeoutError` (CSOT `timeoutMS: 10000`); `startSession` failure in `causalBarrierService.js:70-76` fails open; `sweepAbandonedReservations` Part 1 (`850-886`) ignores `quarantinedUntil`. |
+| **INV-F08** | **Publication coverage:** No publication path bypasses the fence protocol. | **`CONDITIONALLY VERIFIED`** | All production callers of `withRequiredTransaction` supply deterministic `partitionKey`; however `withOptionalTransaction` (`dbTransaction.js:391-414`) remains exported unfenced, and `markCommitting` lacks `expectedGeneration` in `responseController.js:734`. |
+| **INV-F09** | **Ledger atomicity:** Every committed publication has one durable recovery event. | **`FAILED`** | No permanent recovery ledger exists; `commitInTransaction` (`responseController.js:777`) ignores `matchedCount === 0` after swallowed `CONFIRMED` errors (`StorageService.js:330`), and 7-day `vacuumAt` deletes `COMMITTED` records while `Response` is live. |
+| **INV-F10** | **Non-destructive unknown:** No backing object destructively compensated while outcome unknown. | **`FAILED`** | `MongoOperationTimeoutError` falls through to `release()`; crash/failure before `armAmbiguousCommitQuarantine` leaves `quarantinedUntil: null`; `COMPENSATED_404` (`storageReconciliationService.js:211`) uses `0h` TTL; post-50s `sweepAbandonedReservations` reads without `primary`/`majority`. |
+| **INV-F11** | **Stable identity:** Response, idempotency, and ledger identities remain stable across retries. | **`CONDITIONALLY VERIFIED`** | Intra-tx `responseId` & `publicationAttemptId` (`responseController.js:571-572`) and `{ formId: 1, idempotencyKey: 1 }` partial unique index (`response.js:65-68`) are `VERIFIED`; however `copyFile` ignores `responseId` and HTTP 503 omits retry ID if `Idempotency-Key` was omitted. |
+| **INV-F12** | **Background safety:** Background workers cannot bypass publication, fencing, or cleanup protections. | **`FAILED`** | `PrefixSweepService` and `sweepAbandonedReservations` lack `AppWorker` & `causalBarrierService` fencing; `StorageReconciliationService` has `stillOwned` -> `deleteFile` TOCTOU; `assertStorageMutationAllowed` (`StorageService.js:96-104`) fails open on unexpected errors. |

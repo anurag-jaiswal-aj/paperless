@@ -2,10 +2,14 @@ import mongoose from 'mongoose';
 import Response from '../models/response.js';
 import Form from '../models/form.js';
 import Question from '../models/question.js';
+import Webhook from '../models/webhook.js';
+import WebhookDelivery from '../models/webhookDelivery.js';
+import { WORKSPACE_ACTIONS, resolveWorkspaceForForm } from '../services/workspaceAuthService.js';
 import SubmissionReservation from '../models/submissionReservation.js';
 import User from '../models/user.js';
 import storageService from '../services/StorageService.js';
 import EmailService from '../services/EmailService.js';
+import { trackEmailTask } from '../services/emailLifecycle.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import { fileTypeFromFile } from 'file-type';
@@ -14,9 +18,13 @@ import path from 'path';
 import contentDisposition from 'content-disposition';
 import { validateDocxZip } from '../utils/docxValidator.js';
 import { cleanupRequestTempFiles } from '../utils/fileCleanup.js';
+import { validateSafeRegexPattern } from '../utils/regexSafety.js';
 import { escapeHtml } from '../utils/helpers.js';
 import { logger } from '../utils/logger.js';
-import { withRequiredTransaction, isUnknownTransactionCommitResult } from '../utils/dbTransaction.js';
+import {
+  withRequiredTransaction,
+  isUnknownTransactionCommitResult
+} from '../utils/dbTransaction.js';
 import { trackMutationOperation } from '../middleware/quiescenceGate.js';
 import { classifyStorageKey, trackDeletionTask } from './formController.js';
 import {
@@ -27,10 +35,7 @@ import StorageJournal, {
   STORAGE_JOURNAL_STATUS,
   STORAGE_OPERATION_TYPE
 } from '../models/storageJournal.js';
-import {
-  uploadAdmissionService,
-  AdmissionError
-} from '../services/uploadAdmissionService.js';
+import { uploadAdmissionService, AdmissionError } from '../services/uploadAdmissionService.js';
 
 const verifyCommittedIdempotentResponse = async (existingResponse) => {
   if (!existingResponse || existingResponse.commitStatus === 'pending') {
@@ -224,9 +229,27 @@ export const submitResponse = async (req, res, next) => {
     }
 
     if (form.status !== 'published') {
-      return res
-        .status(403)
-        .json({ success: false, message: 'This form is not accepting responses' });
+      return res.status(403).json({
+        success: false,
+        code: 'FORM_MANUALLY_CLOSED',
+        message: form.settings?.closedMessage || 'This form is not accepting responses'
+      });
+    }
+
+    const now = new Date();
+    if (form.settings?.opensAt && now < new Date(form.settings.opensAt)) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORM_NOT_YET_OPEN',
+        message: 'This form is not open yet'
+      });
+    }
+    if (form.settings?.closesAt && now >= new Date(form.settings.closesAt)) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORM_SCHEDULE_CLOSED',
+        message: form.settings?.closedMessage || 'This form is no longer accepting responses.'
+      });
     }
 
     let rawAnswers = req.body.answers;
@@ -352,6 +375,45 @@ export const submitResponse = async (req, res, next) => {
               message: `Question "${question.label}" exceeds maximum length of ${maxLen} characters`
             });
           }
+          const v = question.validation;
+          if (v && typeof v === 'object') {
+            if (
+              typeof v.minLength === 'number' &&
+              Number.isFinite(v.minLength) &&
+              val.length < v.minLength
+            ) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at least ${v.minLength} characters`
+              });
+            }
+            if (
+              typeof v.maxLength === 'number' &&
+              Number.isFinite(v.maxLength) &&
+              val.length > v.maxLength
+            ) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at most ${v.maxLength} characters`
+              });
+            }
+            if (typeof v.pattern === 'string' && v.pattern.length > 0) {
+              const patternCheck = validateSafeRegexPattern(v.pattern);
+              if (!patternCheck.valid) {
+                return res.status(400).json({
+                  success: false,
+                  message: `Question "${question.label}" has an unsafe or invalid validation pattern`
+                });
+              }
+              const patternRegex = new RegExp(v.pattern);
+              if (!patternRegex.test(val)) {
+                return res.status(400).json({
+                  success: false,
+                  message: `Question "${question.label}" does not match the required format`
+                });
+              }
+            }
+          }
         } else if (question.type === 'email') {
           if (typeof val !== 'string') {
             return res.status(400).json({
@@ -366,6 +428,29 @@ export const submitResponse = async (req, res, next) => {
               message: `Question "${question.label}" must be a valid email`
             });
           }
+          const v = question.validation;
+          if (v && typeof v === 'object') {
+            if (
+              typeof v.minLength === 'number' &&
+              Number.isFinite(v.minLength) &&
+              val.length < v.minLength
+            ) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at least ${v.minLength} characters`
+              });
+            }
+            if (
+              typeof v.maxLength === 'number' &&
+              Number.isFinite(v.maxLength) &&
+              val.length > v.maxLength
+            ) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at most ${v.maxLength} characters`
+              });
+            }
+          }
         } else if (question.type === 'number') {
           const isNumeric =
             typeof val === 'number'
@@ -375,6 +460,22 @@ export const submitResponse = async (req, res, next) => {
             return res
               .status(400)
               .json({ success: false, message: `Question "${question.label}" must be a number` });
+          }
+          const numVal = Number(val);
+          const v = question.validation;
+          if (v && typeof v === 'object') {
+            if (typeof v.min === 'number' && Number.isFinite(v.min) && numVal < v.min) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at least ${v.min}`
+              });
+            }
+            if (typeof v.max === 'number' && Number.isFinite(v.max) && numVal > v.max) {
+              return res.status(400).json({
+                success: false,
+                message: `Question "${question.label}" must be at most ${v.max}`
+              });
+            }
           }
         } else if (question.type === 'rating') {
           const num =
@@ -650,272 +751,346 @@ export const submitResponse = async (req, res, next) => {
     // Upload files and persist response atomically
     let response;
     try {
-      response = await trackMutationOperation(async () => {
-        const responseId = new mongoose.Types.ObjectId();
-        const stagedFiles = [];
-      for (const item of filesToUpload) {
-        if (uploadAbortController.signal.aborted) {
-          const abortErr = new Error('Form is currently being deleted');
-          abortErr.statusCode = 409;
-          throw abortErr;
-        }
+      response = await trackMutationOperation(
+        async () => {
+          const responseId = new mongoose.Types.ObjectId();
+          const stagedFiles = [];
+          for (const item of filesToUpload) {
+            if (uploadAbortController.signal.aborted) {
+              const abortErr = new Error('Form is currently being deleted');
+              abortErr.statusCode = 409;
+              throw abortErr;
+            }
 
-        const stagingKey = `staging/forms/${form._id}/${leaseId}/${item.fileId}.${item.safeExt}`;
-        const finalKey = item.key || `forms/${form._id}/responses/${item.fileId}.${item.safeExt}`;
+            const stagingKey = `staging/forms/${form._id}/${leaseId}/${item.fileId}.${item.safeExt}`;
+            const finalKey =
+              item.key || `forms/${form._id}/responses/${item.fileId}.${item.safeExt}`;
 
-        const fileStream = item.file.path && fs.existsSync(item.file.path)
-          ? fs.createReadStream(item.file.path)
-          : (item.file.buffer ? item.file.buffer : fs.createReadStream(item.file.path));
+            const fileStream =
+              item.file.path && fs.existsSync(item.file.path)
+                ? fs.createReadStream(item.file.path)
+                : item.file.buffer
+                  ? item.file.buffer
+                  : fs.createReadStream(item.file.path);
 
-        uploadedKeys.push(stagingKey);
-        const stagedRecorded = await SubmissionReservationManager.recordStagedKey(
-          leaseId,
-          fenceToken,
-          stagingKey
-        );
-        if (!stagedRecorded) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-        const uploadResult = await storageService.uploadFile(fileStream, stagingKey, item.canonicalMime, {
-          formId: form._id,
-          reservationLeaseId: leaseId,
-          abortSignal: uploadAbortController.signal,
-          admissionPermit: localUploadPermit,
-          returnMetadata: true
-        });
-
-        // Assert lease validity immediately after upload completes
-        const postUploadValid = await SubmissionReservationManager.renew(
-          leaseId,
-          fenceToken,
-          req.params.formId
-        );
-        if (!postUploadValid || uploadAbortController.signal.aborted) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-
-        const verifiedSize =
-          typeof uploadResult === 'object' && uploadResult !== null && uploadResult.payloadSize !== undefined
-            ? uploadResult.payloadSize
-            : (typeof item.file.size === 'number' ? item.file.size : null);
-        const verifiedHash =
-          typeof uploadResult === 'object' && uploadResult !== null && uploadResult.payloadHash !== undefined
-            ? uploadResult.payloadHash
-            : null;
-
-        stagedFiles.push({
-          item,
-          stagingKey,
-          finalKey,
-          payloadSize: verifiedSize,
-          payloadHash: verifiedHash
-        });
-      }
-
-      // Promote staged files to permanent response namespace before transactional commit
-      for (const staged of stagedFiles) {
-        if (uploadAbortController.signal.aborted) {
-          const abortErr = new Error('Form is currently being deleted');
-          abortErr.statusCode = 409;
-          throw abortErr;
-        }
-
-        const finalRecorded = await SubmissionReservationManager.recordStagedKey(
-          leaseId,
-          fenceToken,
-          staged.finalKey,
-          {
-            fileId: staged.finalKey,
-            stagingKey: staged.stagingKey
-          }
-        );
-        if (!finalRecorded) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-        uploadedKeys.push(staged.finalKey);
-
-        await storageService.copyFile(staged.stagingKey, staged.finalKey, {
-          formId: form._id,
-          reservationLeaseId: leaseId,
-          responseId,
-          payloadSize: staged.payloadSize,
-          payloadHash: staged.payloadHash,
-          contentType: staged.item.canonicalMime,
-          abortSignal: uploadAbortController.signal
-        });
-
-        const fileRecorded = await SubmissionReservationManager.completeFilePromotion(
-          leaseId,
-          fenceToken,
-          staged.finalKey
-        );
-        if (!fileRecorded) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-
-        validAnswersToSave.push({
-          questionId: staged.item.question._id,
-          value: {
-            key: staged.finalKey,
-            originalName: staged.item.file.originalname,
-            mimeType: staged.item.canonicalMime,
-            size: typeof staged.payloadSize === 'number' ? staged.payloadSize : staged.item.file.size
-          }
-        });
-      }
-
-      if (stagedFiles.length > 0) {
-        const batchRecorded = await SubmissionReservationManager.completeBatchPromotion(
-          leaseId,
-          fenceToken
-        );
-        if (!batchRecorded) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-      }
-
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
-
-      const submittedBy = req.ip || 'anonymous';
-
-      response = await withRequiredTransaction(async (session) => {
-        const txNow = new Date();
-
-        // Step 1: Write-lock Form coordination document inside replica-set transaction
-        const lockedForm = await Form.findOneAndUpdate(
-          {
-            _id: req.params.formId,
-            status: 'published',
-            $or: [
-              { 'deletionProgress.leaseId': null },
-              { 'deletionProgress.leaseExpiresAt': null },
-              { 'deletionProgress.leaseExpiresAt': { $lt: txNow } }
-            ]
-          },
-          {
-            $inc: { lifecycleVersion: 1 },
-            $set: { updatedAt: txNow }
-          },
-          { session, new: true }
-        );
-
-        if (!lockedForm) {
-          const existingForm = await Form.findById(req.params.formId).session(session);
-          const formHasActiveDeletionLease = Boolean(
-            existingForm?.deletionProgress?.leaseId &&
-            existingForm?.deletionProgress?.leaseExpiresAt &&
-            new Date(existingForm.deletionProgress.leaseExpiresAt) >= txNow
-          );
-          if (
-            !existingForm ||
-            ['deleting', 'delete_failed'].includes(existingForm.status) ||
-            formHasActiveDeletionLease
-          ) {
-            const conflictErr = new Error('Form is currently being deleted');
-            conflictErr.statusCode = 409;
-            throw conflictErr;
-          }
-          const closedErr = new Error('This form is not accepting responses');
-          closedErr.statusCode = 403;
-          throw closedErr;
-        }
-
-        // Step 2: Pre-commit fence: transition reservation from 'active' to 'committing'
-        const isCommitting = await SubmissionReservationManager.markCommitting(
-          leaseId,
-          fenceToken,
-          session,
-          undefined,
-          expectedGeneration
-        );
-        if (!isCommitting) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-
-        const docData = {
-          _id: responseId,
-          formId: req.params.formId,
-          answers: validAnswersToSave,
-          submittedBy,
-          payloadHash,
-          reservationLeaseId: leaseId,
-          publicationAttemptId,
-          commitStatus: 'committed',
-          ...(idempotencyKey ? { idempotencyKey } : {})
-        };
-
-        // Step 3: Insert Response document atomically inside same transaction
-        const [created] = await Response.create([docData], { session });
-
-        // Step 4: Finalize reservation and decrement Form.activeSubmissions atomically
-        const finalized = await SubmissionReservationManager.finalize(
-          leaseId,
-          fenceToken,
-          session,
-          req.params.formId,
-          stagedFiles.map((s) => s.stagingKey)
-        );
-        if (!finalized) {
-          const conflictErr = new Error('Form is currently being deleted');
-          conflictErr.statusCode = 409;
-          throw conflictErr;
-        }
-
-        // Step 5: Atomically transition promoted files to COMMITTED inside replica-set transaction session
-        if (stagedFiles.length > 0) {
-          const promotedFinalKeys = stagedFiles.map((s) => s.finalKey);
-          const commitRes = await StorageJournal.commitInTransaction(promotedFinalKeys, {
-            responseId: created._id,
-            formId: req.params.formId,
-            session
-          });
-          if (!commitRes || commitRes.matchedCount !== promotedFinalKeys.length) {
-            const journalMismatchErr = new Error(
-              `StorageJournal commit mismatch: expected ${promotedFinalKeys.length} matching operations, got ${commitRes?.matchedCount || 0}`
+            uploadedKeys.push(stagingKey);
+            const stagedRecorded = await SubmissionReservationManager.recordStagedKey(
+              leaseId,
+              fenceToken,
+              stagingKey
             );
-            journalMismatchErr.statusCode = 500;
-            throw journalMismatchErr;
+            if (!stagedRecorded) {
+              const conflictErr = new Error('Form is currently being deleted');
+              conflictErr.statusCode = 409;
+              throw conflictErr;
+            }
+            const uploadResult = await storageService.uploadFile(
+              fileStream,
+              stagingKey,
+              item.canonicalMime,
+              {
+                formId: form._id,
+                reservationLeaseId: leaseId,
+                abortSignal: uploadAbortController.signal,
+                admissionPermit: localUploadPermit,
+                returnMetadata: true
+              }
+            );
+
+            // Assert lease validity immediately after upload completes
+            const postUploadValid = await SubmissionReservationManager.renew(
+              leaseId,
+              fenceToken,
+              req.params.formId
+            );
+            if (!postUploadValid || uploadAbortController.signal.aborted) {
+              const conflictErr = new Error('Form is currently being deleted');
+              conflictErr.statusCode = 409;
+              throw conflictErr;
+            }
+
+            const verifiedSize =
+              typeof uploadResult === 'object' &&
+              uploadResult !== null &&
+              uploadResult.payloadSize !== undefined
+                ? uploadResult.payloadSize
+                : typeof item.file.size === 'number'
+                  ? item.file.size
+                  : null;
+            const verifiedHash =
+              typeof uploadResult === 'object' &&
+              uploadResult !== null &&
+              uploadResult.payloadHash !== undefined
+                ? uploadResult.payloadHash
+                : null;
+
+            stagedFiles.push({
+              item,
+              stagingKey,
+              finalKey,
+              payloadSize: verifiedSize,
+              payloadHash: verifiedHash
+            });
           }
-        }
 
-        return created;
-      }, { partitionKey: String(req.params.formId) });
+          // Promote staged files to permanent response namespace before transactional commit
+          for (const staged of stagedFiles) {
+            if (uploadAbortController.signal.aborted) {
+              const abortErr = new Error('Form is currently being deleted');
+              abortErr.statusCode = 409;
+              throw abortErr;
+            }
 
-      // Durable post-commit staging cleanup: tracked task with CAS leasing
-      if (stagedFiles.length > 0) {
-        try {
-          await trackDeletionTask(
-            SubmissionReservationManager.performStagingCleanup(leaseId, req.params.formId)
+            const finalRecorded = await SubmissionReservationManager.recordStagedKey(
+              leaseId,
+              fenceToken,
+              staged.finalKey,
+              {
+                fileId: staged.finalKey,
+                stagingKey: staged.stagingKey
+              }
+            );
+            if (!finalRecorded) {
+              const conflictErr = new Error('Form is currently being deleted');
+              conflictErr.statusCode = 409;
+              throw conflictErr;
+            }
+            uploadedKeys.push(staged.finalKey);
+
+            await storageService.copyFile(staged.stagingKey, staged.finalKey, {
+              formId: form._id,
+              reservationLeaseId: leaseId,
+              responseId,
+              payloadSize: staged.payloadSize,
+              payloadHash: staged.payloadHash,
+              contentType: staged.item.canonicalMime,
+              abortSignal: uploadAbortController.signal
+            });
+
+            const fileRecorded = await SubmissionReservationManager.completeFilePromotion(
+              leaseId,
+              fenceToken,
+              staged.finalKey
+            );
+            if (!fileRecorded) {
+              const conflictErr = new Error('Form is currently being deleted');
+              conflictErr.statusCode = 409;
+              throw conflictErr;
+            }
+
+            validAnswersToSave.push({
+              questionId: staged.item.question._id,
+              value: {
+                key: staged.finalKey,
+                originalName: staged.item.file.originalname,
+                mimeType: staged.item.canonicalMime,
+                size:
+                  typeof staged.payloadSize === 'number'
+                    ? staged.payloadSize
+                    : staged.item.file.size
+              }
+            });
+          }
+
+          if (stagedFiles.length > 0) {
+            const batchRecorded = await SubmissionReservationManager.completeBatchPromotion(
+              leaseId,
+              fenceToken
+            );
+            if (!batchRecorded) {
+              const conflictErr = new Error('Form is currently being deleted');
+              conflictErr.statusCode = 409;
+              throw conflictErr;
+            }
+          }
+
+          if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+          }
+
+          const submittedBy = req.ip || 'anonymous';
+
+          response = await withRequiredTransaction(
+            async (session) => {
+              const txNow = new Date();
+
+              // Step 1: Write-lock Form coordination document inside replica-set transaction
+              const lockedForm = await Form.findOneAndUpdate(
+                {
+                  _id: req.params.formId,
+                  status: 'published',
+                  $or: [
+                    { 'deletionProgress.leaseId': null },
+                    { 'deletionProgress.leaseExpiresAt': null },
+                    { 'deletionProgress.leaseExpiresAt': { $lt: txNow } }
+                  ]
+                },
+                {
+                  $inc: { lifecycleVersion: 1 },
+                  $set: { updatedAt: txNow }
+                },
+                { session, new: true }
+              );
+
+              if (!lockedForm) {
+                const existingForm = await Form.findById(req.params.formId).session(session);
+                const formHasActiveDeletionLease = Boolean(
+                  existingForm?.deletionProgress?.leaseId &&
+                  existingForm?.deletionProgress?.leaseExpiresAt &&
+                  new Date(existingForm.deletionProgress.leaseExpiresAt) >= txNow
+                );
+                if (
+                  !existingForm ||
+                  ['deleting', 'delete_failed'].includes(existingForm.status) ||
+                  formHasActiveDeletionLease
+                ) {
+                  const conflictErr = new Error('Form is currently being deleted');
+                  conflictErr.statusCode = 409;
+                  throw conflictErr;
+                }
+                const closedErr = new Error('This form is not accepting responses');
+                closedErr.statusCode = 403;
+                throw closedErr;
+              }
+
+              // Step 2: Pre-commit fence: transition reservation from 'active' to 'committing'
+              const isCommitting = await SubmissionReservationManager.markCommitting(
+                leaseId,
+                fenceToken,
+                session,
+                undefined,
+                expectedGeneration
+              );
+              if (!isCommitting) {
+                const conflictErr = new Error('Form is currently being deleted');
+                conflictErr.statusCode = 409;
+                throw conflictErr;
+              }
+
+              const docData = {
+                _id: responseId,
+                formId: req.params.formId,
+                answers: validAnswersToSave,
+                submittedBy,
+                payloadHash,
+                reservationLeaseId: leaseId,
+                publicationAttemptId,
+                commitStatus: 'committed',
+                ...(idempotencyKey ? { idempotencyKey } : {})
+              };
+
+              if (
+                typeof lockedForm.settings?.maxResponses === 'number' &&
+                lockedForm.settings.maxResponses >= 1
+              ) {
+                const committedCount = await Response.countDocuments({
+                  formId: req.params.formId,
+                  commitStatus: { $ne: 'pending' }
+                }).session(session);
+                if (committedCount >= lockedForm.settings.maxResponses) {
+                  const limitErr = new Error(
+                    lockedForm.settings?.closedMessage ||
+                      'This form has reached its maximum number of responses'
+                  );
+                  limitErr.statusCode = 403;
+                  limitErr.code = 'FORM_MAX_RESPONSES_REACHED';
+                  throw limitErr;
+                }
+              }
+
+              // Step 3: Insert Response document atomically inside same transaction
+              const [created] = await Response.create([docData], { session });
+
+              // Step 3b: Enqueue durable WebhookDelivery jobs inside same transaction
+              const activeWebhooks = await Webhook.find({
+                formId: req.params.formId,
+                enabled: true,
+                events: 'response.submitted'
+              }).session(session);
+
+              if (activeWebhooks.length > 0) {
+                const eventTimestamp = new Date().toISOString();
+                const deliveryDocs = activeWebhooks.map((wh) => {
+                  const eventId = `evt_${crypto.randomUUID()}`;
+                  const payloadString = JSON.stringify({
+                    eventId,
+                    eventType: 'response.submitted',
+                    schemaVersion: '1.0',
+                    createdAt: eventTimestamp,
+                    formId: String(req.params.formId),
+                    responseId: String(created._id)
+                  });
+                  return {
+                    webhookId: wh._id,
+                    formId: req.params.formId,
+                    responseId: created._id,
+                    eventId,
+                    eventType: 'response.submitted',
+                    payload: payloadString
+                  };
+                });
+                await WebhookDelivery.insertMany(deliveryDocs, { session });
+              }
+
+              // Step 4: Finalize reservation and decrement Form.activeSubmissions atomically
+              const finalized = await SubmissionReservationManager.finalize(
+                leaseId,
+                fenceToken,
+                session,
+                req.params.formId,
+                stagedFiles.map((s) => s.stagingKey)
+              );
+              if (!finalized) {
+                const conflictErr = new Error('Form is currently being deleted');
+                conflictErr.statusCode = 409;
+                throw conflictErr;
+              }
+
+              // Step 5: Atomically transition promoted files to COMMITTED inside replica-set transaction session
+              if (stagedFiles.length > 0) {
+                const promotedFinalKeys = stagedFiles.map((s) => s.finalKey);
+                const commitRes = await StorageJournal.commitInTransaction(promotedFinalKeys, {
+                  responseId: created._id,
+                  formId: req.params.formId,
+                  session
+                });
+                if (!commitRes || commitRes.matchedCount !== promotedFinalKeys.length) {
+                  const journalMismatchErr = new Error(
+                    `StorageJournal commit mismatch: expected ${promotedFinalKeys.length} matching operations, got ${commitRes?.matchedCount || 0}`
+                  );
+                  journalMismatchErr.statusCode = 500;
+                  throw journalMismatchErr;
+                }
+              }
+
+              return created;
+            },
+            { partitionKey: String(req.params.formId) }
           );
-        } catch (cleanupErr) {
-          logger.warn('submission.staging_cleanup_immediate_failed', {
-            leaseId,
-            formId: req.params.formId,
-            error: cleanupErr.message
-          });
-        }
-      }
 
-      return response;
-    }, { req });
+          // Durable post-commit staging cleanup: tracked task with CAS leasing
+          if (stagedFiles.length > 0) {
+            try {
+              await trackDeletionTask(
+                SubmissionReservationManager.performStagingCleanup(leaseId, req.params.formId)
+              );
+            } catch (cleanupErr) {
+              logger.warn('submission.staging_cleanup_immediate_failed', {
+                leaseId,
+                formId: req.params.formId,
+                error: cleanupErr.message
+              });
+            }
+          }
 
-    persistenceCommitted = true;
-    hasSubmissionReservation = false;
+          return response;
+        },
+        { req }
+      );
+
+      persistenceCommitted = true;
+      hasSubmissionReservation = false;
     } catch (uploadOrDbError) {
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
@@ -967,12 +1142,7 @@ export const submitResponse = async (req, res, next) => {
         hasSubmissionReservation = false;
         await trackMutationOperation(
           () =>
-            SubmissionReservationManager.release(
-              leaseId,
-              fenceToken,
-              uploadedKeys,
-              targetFormId
-            ),
+            SubmissionReservationManager.release(leaseId, fenceToken, uploadedKeys, targetFormId),
           { req }
         ).catch(() => {});
       }
@@ -1052,6 +1222,7 @@ export const submitResponse = async (req, res, next) => {
       if (uploadOrDbError.statusCode === 409 || uploadOrDbError.statusCode === 403) {
         return res.status(uploadOrDbError.statusCode).json({
           success: false,
+          ...(uploadOrDbError.code ? { code: uploadOrDbError.code } : {}),
           message: uploadOrDbError.message || 'Form is currently being deleted'
         });
       }
@@ -1059,22 +1230,37 @@ export const submitResponse = async (req, res, next) => {
     }
 
     // Send email notification asynchronously via setImmediate (C4) strictly post-commit
-    setImmediate(async () => {
-      try {
-        const owner = await User.findById(authoritativeForm.ownerId);
-        if (owner) {
-          const emailService = new EmailService();
-          const escapedTitle = escapeHtml(authoritativeForm.title);
-          await emailService.sendEmail({
-            to: owner.email,
-            subject: `New submission for form: ${authoritativeForm.title}`,
-            html: `<p>You have received a new submission for your form <strong>${escapedTitle}</strong>.</p><p><a href="${process.env.FRONTEND_URL || 'http://localhost:5173'}/dashboard">View Responses</a></p>`
-          });
-        }
-      } catch (emailErr) {
-        logger.warn('notification.email_failed', emailErr, { formId: authoritativeForm._id });
-      }
-    });
+    if (authoritativeForm.settings?.notifyOnSubmission !== false) {
+      trackEmailTask(
+        (signal) =>
+          new Promise((resolve) => {
+            setImmediate(async () => {
+              try {
+                if (signal?.aborted) {
+                  return;
+                }
+                const owner = await User.findById(authoritativeForm.ownerId);
+                if (owner) {
+                  const emailService = new EmailService();
+                  const escapedTitle = escapeHtml(authoritativeForm.title);
+                  await emailService.sendEmail({
+                    to: owner.email,
+                    subject: `New submission for form: ${authoritativeForm.title}`,
+                    html: `<p>You have received a new submission for your form <strong>${escapedTitle}</strong>.</p><p><a href="${process.env.FRONTEND_URL || 'http://localhost:5173'}/dashboard">View Responses</a></p>`,
+                    abortSignal: signal
+                  });
+                }
+              } catch (emailErr) {
+                logger.warn('notification.email_failed', emailErr, {
+                  formId: authoritativeForm._id
+                });
+              } finally {
+                resolve();
+              }
+            });
+          })
+      );
+    }
 
     res.status(201).json({
       success: true,
@@ -1109,7 +1295,11 @@ export const submitResponse = async (req, res, next) => {
 
       const track = req?.trackMutationOperation || trackMutationOperation;
       if (typeof track === 'function') {
-        track(releasePromise, { req, operationType: 'storage', description: 'reservation_release_cleanup' });
+        track(releasePromise, {
+          req,
+          operationType: 'storage',
+          description: 'reservation_release_cleanup'
+        });
       }
       await releasePromise;
     }
@@ -1127,6 +1317,9 @@ export const submitResponse = async (req, res, next) => {
  * @desc    Get all responses for a form
  * @access  Private (owner only)
  */
+import { buildDateRangeFilter } from '../utils/dateRange.js';
+import { buildSearchFilter } from '../utils/searchQuery.js';
+
 export const getResponses = async (req, res, next) => {
   try {
     const form = await Form.findById(req.params.formId);
@@ -1139,7 +1332,12 @@ export const getResponses = async (req, res, next) => {
     }
 
     // Check ownership
-    if (form.ownerId.toString() !== req.user.id) {
+    const authz = await resolveWorkspaceForForm(
+      form,
+      req.user.id,
+      WORKSPACE_ACTIONS.VIEW_RESPONSES
+    );
+    if (!authz.authorized) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to view responses'
@@ -1153,7 +1351,7 @@ export const getResponses = async (req, res, next) => {
       });
     }
 
-    const { page = 1, limit = 50, startDate, endDate } = req.query;
+    const { page = 1, limit = 50, startDate, endDate, search } = req.query;
 
     // Validate pagination limits safely against NaN, negative, zero, and excessively large values
     const MAX_PAGE = 100000;
@@ -1165,21 +1363,22 @@ export const getResponses = async (req, res, next) => {
       Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 50;
     const skip = (pageNum - 1) * limitNum;
 
-    const query = { formId: req.params.formId };
+    const query = { formId: req.params.formId, commitStatus: { $ne: 'pending' } };
 
-    if (startDate || endDate) {
-      query.createdAt = {};
-      if (startDate) {
-        const start = new Date(startDate);
-        if (!isNaN(start.getTime())) query.createdAt.$gte = start;
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        if (!isNaN(end.getTime())) query.createdAt.$lte = end;
-      }
-      if (Object.keys(query.createdAt).length === 0) {
-        delete query.createdAt;
-      }
+    const { filter: dateFilter, error: dateError } = buildDateRangeFilter(startDate, endDate);
+    if (dateError) {
+      return res.status(400).json({ success: false, message: dateError });
+    }
+    if (dateFilter) {
+      query.createdAt = dateFilter;
+    }
+
+    const { filter: searchFilter, error: searchError } = buildSearchFilter(search);
+    if (searchError) {
+      return res.status(400).json({ success: false, message: searchError });
+    }
+    if (searchFilter) {
+      Object.assign(query, searchFilter);
     }
 
     const [responses, total] = await Promise.all([
@@ -1220,7 +1419,12 @@ export const getAnalytics = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Form not found' });
     }
 
-    if (form.ownerId.toString() !== req.user.id) {
+    const authz = await resolveWorkspaceForForm(
+      form,
+      req.user.id,
+      WORKSPACE_ACTIONS.VIEW_RESPONSES
+    );
+    if (!authz.authorized) {
       return res.status(403).json({ success: false, message: 'Not authorized to view analytics' });
     }
 
@@ -1228,25 +1432,24 @@ export const getAnalytics = async (req, res, next) => {
       return res.status(409).json({ success: false, message: 'Form is currently being deleted' });
     }
 
-    const { startDate, endDate } = req.query;
+    const { startDate, endDate, search } = req.query;
 
-    // Build match criteria with optional date filtering
-    const matchCriteria = { formId: form._id };
+    // Build match criteria with optional date and search filtering
+    const matchCriteria = { formId: form._id, commitStatus: { $ne: 'pending' } };
+    const { filter: dateFilter, error: dateError } = buildDateRangeFilter(startDate, endDate);
+    if (dateError) {
+      return res.status(400).json({ success: false, message: dateError });
+    }
+    if (dateFilter) {
+      matchCriteria.createdAt = dateFilter;
+    }
 
-    if (startDate || endDate) {
-      matchCriteria.createdAt = {};
-      if (startDate) {
-        const start = new Date(startDate);
-        if (!isNaN(start.getTime())) matchCriteria.createdAt.$gte = start;
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        if (!isNaN(end.getTime())) matchCriteria.createdAt.$lte = end;
-      }
-      // Clean up if dates were invalid
-      if (Object.keys(matchCriteria.createdAt).length === 0) {
-        delete matchCriteria.createdAt;
-      }
+    const { filter: searchFilter, error: searchError } = buildSearchFilter(search);
+    if (searchError) {
+      return res.status(400).json({ success: false, message: searchError });
+    }
+    if (searchFilter) {
+      Object.assign(matchCriteria, searchFilter);
     }
 
     // 1. Parallel fetch of form responses metrics, timeline aggregation, and questions
@@ -1377,7 +1580,9 @@ export const getAnalytics = async (req, res, next) => {
                 $match: {
                   $expr: {
                     $and: [
-                      { $in: [{ $type: '$value' }, ['string', 'int', 'long', 'double', 'decimal']] },
+                      {
+                        $in: [{ $type: '$value' }, ['string', 'int', 'long', 'double', 'decimal']]
+                      },
                       { $ne: [{ $trim: { input: { $toString: '$value' } } }, ''] }
                     ]
                   }
@@ -1874,7 +2079,12 @@ export const exportResponses = async (req, res, next) => {
     }
 
     // Check ownership
-    if (form.ownerId.toString() !== req.user.id) {
+    const authz = await resolveWorkspaceForForm(
+      form,
+      req.user.id,
+      WORKSPACE_ACTIONS.VIEW_RESPONSES
+    );
+    if (!authz.authorized) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to export responses'
@@ -1888,23 +2098,24 @@ export const exportResponses = async (req, res, next) => {
       });
     }
 
-    const { format = 'json', startDate, endDate } = req.query; // json or csv
+    const { format = 'json', startDate, endDate, search } = req.query; // json or csv
     const questions = await Question.find({ formId: req.params.formId }).sort({ order: 1 });
 
-    const query = { formId: req.params.formId };
-    if (startDate || endDate) {
-      query.createdAt = {};
-      if (startDate) {
-        const start = new Date(startDate);
-        if (!isNaN(start.getTime())) query.createdAt.$gte = start;
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        if (!isNaN(end.getTime())) query.createdAt.$lte = end;
-      }
-      if (Object.keys(query.createdAt).length === 0) {
-        delete query.createdAt;
-      }
+    const query = { formId: req.params.formId, commitStatus: { $ne: 'pending' } };
+    const { filter: dateFilter, error: dateError } = buildDateRangeFilter(startDate, endDate);
+    if (dateError) {
+      return res.status(400).json({ success: false, message: dateError });
+    }
+    if (dateFilter) {
+      query.createdAt = dateFilter;
+    }
+
+    const { filter: searchFilter, error: searchError } = buildSearchFilter(search);
+    if (searchError) {
+      return res.status(400).json({ success: false, message: searchError });
+    }
+    if (searchFilter) {
+      Object.assign(query, searchFilter);
     }
 
     let cursor = null;
@@ -2132,9 +2343,7 @@ export const exportResponses = async (req, res, next) => {
         );
       } else {
         logger.error(
-          format === 'csv'
-            ? 'export.csv_streaming_failed'
-            : 'export.json_streaming_failed',
+          format === 'csv' ? 'export.csv_streaming_failed' : 'export.json_streaming_failed',
           streamError,
           {
             formId: req.params.formId
@@ -2153,6 +2362,135 @@ export const exportResponses = async (req, res, next) => {
   }
 };
 
+const MAX_BULK_DELETE_RESPONSES = 50;
+const OBJECT_ID_HEX_REGEX = /^[0-9a-fA-F]{24}$/;
+
+const lockFormForResponseDeletion = async (formId, userId, now, session) => {
+  const lockedForm = await Form.findOneAndUpdate(
+    {
+      _id: formId,
+      ownerId: userId,
+      status: { $nin: ['deleting', 'delete_failed'] },
+      $or: [
+        { 'deletionProgress.leaseId': null },
+        { 'deletionProgress.leaseExpiresAt': null },
+        { 'deletionProgress.leaseExpiresAt': { $lt: now } }
+      ]
+    },
+    {
+      $inc: { lifecycleVersion: 1 },
+      $set: { updatedAt: now }
+    },
+    { session, new: true }
+  );
+
+  if (lockedForm) {
+    return { lockedForm };
+  }
+
+  const existingForm = await Form.findById(formId).session(session);
+  if (!existingForm) {
+    return { statusCode: 404, message: 'Form not found' };
+  }
+  const authz = await resolveWorkspaceForForm(existingForm, userId, WORKSPACE_ACTIONS.EDIT_FORM);
+  if (!authz.authorized) {
+    return { statusCode: 403, message: 'Not authorized to delete responses' };
+  }
+  return { statusCode: 409, message: 'Form is currently being deleted' };
+};
+
+const buildStorageDeletionPlan = (responses, formId, now) => {
+  const journalEntries = [];
+  const pendingDeleteOps = [];
+
+  for (const responseDoc of responses) {
+    const answers = Array.isArray(responseDoc.answers) ? responseDoc.answers : [];
+    for (const answer of answers) {
+      if (!answer?.value?.key) continue;
+      const classification = classifyStorageKey(answer.value.key, formId);
+      if (classification.category === 'A') {
+        const operationId = crypto.randomUUID();
+        pendingDeleteOps.push({
+          operationId,
+          key: classification.key,
+          responseId: responseDoc._id
+        });
+        journalEntries.push({
+          operationId,
+          type: STORAGE_OPERATION_TYPE.DELETE_OBJECT,
+          bucket: process.env.S3_BUCKET || 'paperless',
+          destinationKey: classification.key,
+          sourceKey: null,
+          formId,
+          responseId: responseDoc._id,
+          status: STORAGE_JOURNAL_STATUS.PENDING,
+          quarantinedUntil: null,
+          vacuumAt: null,
+          createdAt: now,
+          updatedAt: now
+        });
+      } else {
+        logger.warn('storage.response_file_delete_skipped_unsafe_key', {
+          key: answer.value.key,
+          category: classification.category,
+          reason: classification.reason,
+          responseId: responseDoc._id
+        });
+      }
+    }
+  }
+
+  return { journalEntries, pendingDeleteOps };
+};
+
+const dispatchPendingStorageDeletes = async (pendingDeleteOps, formId) => {
+  for (const op of pendingDeleteOps || []) {
+    try {
+      await StorageJournal.updateOne(
+        { operationId: op.operationId, status: STORAGE_JOURNAL_STATUS.PENDING },
+        {
+          $set: { status: STORAGE_JOURNAL_STATUS.DISPATCHED, updatedAt: new Date() },
+          $inc: { epoch: 1 }
+        }
+      );
+      await storageService.deleteFile(op.key, {
+        operationId: op.operationId,
+        formId,
+        journal: false
+      });
+      await StorageJournal.updateOne(
+        { operationId: op.operationId },
+        {
+          $set: {
+            status: STORAGE_JOURNAL_STATUS.CONFIRMED,
+            vacuumAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            updatedAt: new Date()
+          },
+          $inc: { epoch: 1 }
+        }
+      );
+    } catch (err) {
+      await StorageJournal.updateOne(
+        { operationId: op.operationId },
+        {
+          $set: {
+            status: STORAGE_JOURNAL_STATUS.AMBIGUOUS,
+            quarantinedUntil: new Date(Date.now() + 40000),
+            errorDetails: `${err.name || 'Error'}: ${err.message}`,
+            updatedAt: new Date()
+          },
+          $inc: { epoch: 1 }
+        }
+      ).catch(() => {});
+      logger.warn('storage.response_file_delete_failed', err, {
+        key: op.key,
+        operationId: op.operationId,
+        responseId: op.responseId
+      });
+    }
+  }
+};
+
 /**
  * @route   DELETE /api/responses/:formId/:responseId
  * @desc    Delete a single response
@@ -2160,94 +2498,44 @@ export const exportResponses = async (req, res, next) => {
  */
 export const deleteResponse = async (req, res, next) => {
   try {
-    const txResult = await withRequiredTransaction(async (session) => {
-      const now = new Date();
-      const lockedForm = await Form.findOneAndUpdate(
-        {
-          _id: req.params.formId,
-          ownerId: req.user.id,
-          status: { $nin: ['deleting', 'delete_failed'] },
-          $or: [
-            { 'deletionProgress.leaseId': null },
-            { 'deletionProgress.leaseExpiresAt': null },
-            { 'deletionProgress.leaseExpiresAt': { $lt: now } }
-          ]
-        },
-        {
-          $inc: { lifecycleVersion: 1 },
-          $set: { updatedAt: now }
-        },
-        { session, new: true }
-      );
-
-      if (!lockedForm) {
-        const existingForm = await Form.findById(req.params.formId).session(session);
-        if (!existingForm) {
-          return { statusCode: 404, message: 'Form not found' };
+    const txResult = await withRequiredTransaction(
+      async (session) => {
+        const now = new Date();
+        const lockResult = await lockFormForResponseDeletion(
+          req.params.formId,
+          req.user.id,
+          now,
+          session
+        );
+        if (!lockResult.lockedForm) {
+          return lockResult;
         }
-        if (existingForm.ownerId.toString() !== req.user.id) {
-          return { statusCode: 403, message: 'Not authorized to delete responses' };
+
+        const deletedResponse = await Response.findOneAndDelete({
+          _id: req.params.responseId,
+          formId: req.params.formId
+        })
+          .session(session)
+          .lean();
+
+        if (!deletedResponse) {
+          return { statusCode: 404, message: 'Response not found' };
         }
-        return { statusCode: 409, message: 'Form is currently being deleted' };
-      }
 
-      const deletedResponse = await Response.findOneAndDelete({
-        _id: req.params.responseId,
-        formId: req.params.formId
-      })
-        .session(session)
-        .lean();
+        const { journalEntries, pendingDeleteOps } = buildStorageDeletionPlan(
+          [deletedResponse],
+          req.params.formId,
+          now
+        );
 
-      if (!deletedResponse) {
-        return { statusCode: 404, message: 'Response not found' };
-      }
-
-      // Filter Category A safe storage keys
-      const answers = Array.isArray(deletedResponse.answers) ? deletedResponse.answers : [];
-      const keysToDelete = [];
-      for (const answer of answers) {
-        if (answer?.value?.key) {
-          const classification = classifyStorageKey(answer.value.key, req.params.formId);
-          if (classification.category === 'A') {
-            keysToDelete.push(classification.key);
-          } else {
-            logger.warn('storage.response_file_delete_skipped_unsafe_key', {
-              key: answer.value.key,
-              category: classification.category,
-              reason: classification.reason,
-              responseId: deletedResponse._id
-            });
-          }
+        if (journalEntries.length > 0) {
+          await StorageJournal.create(journalEntries, { session });
         }
-      }
 
-      // Persist durable StorageJournal deletion intents inside transaction session
-      const pendingDeleteOps = [];
-      if (keysToDelete.length > 0) {
-        const journalEntries = keysToDelete.map((key) => {
-          const operationId = crypto.randomUUID();
-          pendingDeleteOps.push({ operationId, key });
-          return {
-            operationId,
-            type: STORAGE_OPERATION_TYPE.DELETE_OBJECT,
-            bucket: process.env.S3_BUCKET || 'paperless',
-            destinationKey: key,
-            sourceKey: null,
-            formId: req.params.formId,
-            responseId: deletedResponse._id,
-            status: STORAGE_JOURNAL_STATUS.PENDING,
-            quarantinedUntil: null,
-            vacuumAt: null,
-            createdAt: now,
-            updatedAt: now
-          };
-        });
-
-        await StorageJournal.create(journalEntries, { session });
-      }
-
-      return { statusCode: 200, deletedResponse, pendingDeleteOps };
-    }, { partitionKey: String(req.params.formId) });
+        return { statusCode: 200, deletedResponse, pendingDeleteOps };
+      },
+      { partitionKey: String(req.params.formId) }
+    );
 
     if (txResult.statusCode !== 200) {
       return res.status(txResult.statusCode).json({
@@ -2256,26 +2544,139 @@ export const deleteResponse = async (req, res, next) => {
       });
     }
 
-    // Outside transaction: dispatch remote S3 file deletions
-    const pendingDeleteOps = txResult.pendingDeleteOps || [];
-    for (const op of pendingDeleteOps) {
-      try {
-        await storageService.deleteFile(op.key, {
-          operationId: op.operationId,
-          formId: req.params.formId
-        });
-      } catch (err) {
-        logger.warn('storage.response_file_delete_failed', err, {
-          key: op.key,
-          operationId: op.operationId,
-          responseId: txResult.deletedResponse._id
-        });
-      }
-    }
+    await dispatchPendingStorageDeletes(txResult.pendingDeleteOps, req.params.formId);
 
     res.status(200).json({
       success: true,
       message: 'Response deleted successfully'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/responses/:formId/bulk-delete
+ * @desc    Delete multiple responses for a form
+ * @access  Private (owner only)
+ */
+export const bulkDeleteResponses = async (req, res, next) => {
+  try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Request body must be a JSON object'
+      });
+    }
+
+    const unknownKeys = Object.keys(req.body).filter((k) => k !== 'responseIds');
+    if (unknownKeys.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Unknown field(s): ${unknownKeys.join(', ')}`
+      });
+    }
+
+    const rawIds = req.body.responseIds;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'responseIds must be a non-empty array'
+      });
+    }
+
+    if (rawIds.length > MAX_BULK_DELETE_RESPONSES) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot delete more than ${MAX_BULK_DELETE_RESPONSES} responses at once`
+      });
+    }
+
+    const uniqueIds = [];
+    const seen = new Set();
+    for (const id of rawIds) {
+      if (
+        typeof id !== 'string' ||
+        !OBJECT_ID_HEX_REGEX.test(id) ||
+        !mongoose.Types.ObjectId.isValid(id)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'All responseIds must be valid ObjectIds'
+        });
+      }
+      if (!seen.has(id)) {
+        seen.add(id);
+        uniqueIds.push(id);
+      }
+    }
+
+    const txResult = await withRequiredTransaction(
+      async (session) => {
+        const now = new Date();
+        const lockResult = await lockFormForResponseDeletion(
+          req.params.formId,
+          req.user.id,
+          now,
+          session
+        );
+        if (!lockResult.lockedForm) {
+          return lockResult;
+        }
+
+        const matchedResponses = await Response.find({
+          _id: { $in: uniqueIds },
+          formId: req.params.formId
+        })
+          .session(session)
+          .lean();
+
+        if (matchedResponses.length === 0) {
+          return { statusCode: 404, message: 'No matching responses found' };
+        }
+
+        const matchedIds = matchedResponses.map((r) => String(r._id));
+        await Response.deleteMany({
+          _id: { $in: matchedIds },
+          formId: req.params.formId
+        }).session(session);
+
+        const { journalEntries, pendingDeleteOps } = buildStorageDeletionPlan(
+          matchedResponses,
+          req.params.formId,
+          now
+        );
+
+        if (journalEntries.length > 0) {
+          await StorageJournal.create(journalEntries, { session });
+        }
+
+        return {
+          statusCode: 200,
+          deletedCount: matchedResponses.length,
+          deletedIds: matchedIds,
+          pendingDeleteOps
+        };
+      },
+      { partitionKey: String(req.params.formId) }
+    );
+
+    if (txResult.statusCode !== 200) {
+      return res.status(txResult.statusCode).json({
+        success: false,
+        message: txResult.message
+      });
+    }
+
+    await dispatchPendingStorageDeletes(txResult.pendingDeleteOps, req.params.formId);
+
+    res.status(200).json({
+      success: true,
+      message: `${txResult.deletedCount} response${txResult.deletedCount === 1 ? '' : 's'} deleted successfully`,
+      data: {
+        deletedCount: txResult.deletedCount,
+        deletedIds: txResult.deletedIds
+      }
     });
   } catch (error) {
     next(error);
@@ -2296,7 +2697,12 @@ export const downloadResponseFile = async (req, res, next) => {
     }
 
     // Check ownership
-    if (form.ownerId.toString() !== req.user.id) {
+    const authz = await resolveWorkspaceForForm(
+      form,
+      req.user.id,
+      WORKSPACE_ACTIONS.VIEW_RESPONSES
+    );
+    if (!authz.authorized) {
       return res.status(403).json({ success: false, message: 'Not authorized to view responses' });
     }
 
@@ -2306,7 +2712,8 @@ export const downloadResponseFile = async (req, res, next) => {
 
     const response = await Response.findOne({
       _id: req.params.responseId,
-      formId: req.params.formId
+      formId: req.params.formId,
+      commitStatus: { $ne: 'pending' }
     });
 
     if (!response) {
@@ -2410,8 +2817,25 @@ export const downloadResponseFile = async (req, res, next) => {
     const baseFilename = path.basename(String(suppliedFilename).replace(/\\/g, '/'));
     const sanitizedFilename = baseFilename.replace(/[\r\n\0]/g, '_').trim() || 'download';
 
+    const INLINE_PREVIEW_MIME_TYPES = new Set([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'image/gif',
+      'application/pdf',
+      'text/plain'
+    ]);
+    const wantsInline = req.query?.inline === '1' || req.query?.inline === 'true';
+    const dispositionType =
+      wantsInline && INLINE_PREVIEW_MIME_TYPES.has(safeMimeType.toLowerCase())
+        ? 'inline'
+        : 'attachment';
+
     res.setHeader('Content-Type', safeMimeType);
-    res.setHeader('Content-Disposition', contentDisposition(sanitizedFilename));
+    res.setHeader(
+      'Content-Disposition',
+      contentDisposition(sanitizedFilename, { type: dispositionType })
+    );
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const contentLength = fileData.contentLength || answer.value.size;

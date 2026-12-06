@@ -417,11 +417,7 @@ describe('Quiescence Independent Adversarial Security Verification Suite (Workst
     });
 
     describe('Class 4: Public Read Routes (Must ALWAYS Bypass Gate)', () => {
-      const readEndpoints = [
-        '/',
-        '/api',
-        '/api/forms/507f1f77bcf86cd799439011'
-      ];
+      const readEndpoints = ['/', '/api', '/api/forms/507f1f77bcf86cd799439011'];
 
       for (const path of readEndpoints) {
         it(`permits read request GET ${path} to bypass quiescence gate`, async () => {
@@ -452,9 +448,7 @@ describe('Quiescence Independent Adversarial Security Verification Suite (Workst
       });
 
       it('blocks method override attempt via X-HTTP-Method-Override on GET request', async () => {
-        const res = await request(app)
-          .get('/api/forms')
-          .set('X-HTTP-Method-Override', 'POST');
+        const res = await request(app).get('/api/forms').set('X-HTTP-Method-Override', 'POST');
 
         // Express route handler executes GET, so no mutation occurs
         expect(res.status).not.toBe(503);

@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import Responses from './Responses';
 import { Provider } from 'react-redux';
 import { BrowserRouter } from 'react-router-dom';
@@ -1088,6 +1088,770 @@ describe('Responses Phase 7 AI Features', () => {
       await waitFor(() => {
         expect(screen.getByText('No responses yet')).toBeTruthy();
       });
+    });
+  });
+
+  describe('M7: Date-Range Filtering and Analytics/Export Consistency', () => {
+    it('applies date range to responses, analytics, and export, and clears back to unfiltered', async () => {
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Start date (UTC)')).toBeTruthy();
+        expect(screen.getByLabelText('End date (UTC)')).toBeTruthy();
+      });
+
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringContaining('page=1&limit=10&startDate=2026-11-01&endDate=2026-11-15')
+        );
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringContaining('/analytics?startDate=2026-11-01&endDate=2026-11-15')
+        );
+      });
+
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock');
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringContaining('/export?format=csv&startDate=2026-11-01&endDate=2026-11-15'),
+          expect.objectContaining({ responseType: 'blob' })
+        );
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(expect.stringContaining('page=1&limit=10'));
+        expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/analytics$/));
+      });
+    });
+
+    it('shows validation error when endDate precedes startDate without calling API', async () => {
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Start date (UTC)')).toBeTruthy();
+      });
+      const callsBefore = api.get.mock.calls.length;
+
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-20' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-10' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      expect(screen.getByRole('alert').textContent).toContain(
+        'End date cannot be before start date'
+      );
+      expect(api.get.mock.calls.length).toBe(callsBefore);
+    });
+
+    it('M10: propagates applied date range to AI summary, themes, and categorization, and ignores uncommitted draft dates', async () => {
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      api.post.mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            overview: 'Filtered overview',
+            keyInsights: [],
+            caveats: [],
+            themes: [],
+            categories: [],
+            uncategorizedResponseIndexes: [],
+            uncategorizedResponseIds: [],
+            responseMap: {}
+          }
+        }
+      });
+
+      // 1. Changing draft dates does not affect AI calls prior to clicking Apply
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+
+      const generateBtn = screen.getByRole('button', { name: /Generate Summary/i });
+      fireEvent.click(generateBtn);
+      await waitFor(() => {
+        // Without Apply, appliedRange is empty, so no query params
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/ai\/responses\/summary\/[^?]*$/)
+        );
+      });
+
+      // 2. Submit date filter
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      // Wait for fetchData reload to finish
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      // 3. AI Summary with applied date range
+      fireEvent.click(screen.getByRole('button', { name: /Generate Summary/i }));
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/ai\/responses\/summary\/.*\?startDate=2026-11-01&endDate=2026-11-15/
+          )
+        );
+      });
+
+      // 4. Themes with applied date range
+      fireEvent.click(screen.getByRole('button', { name: /Extract Themes/i }));
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/ai\/responses\/themes\/.*\?startDate=2026-11-01&endDate=2026-11-15/
+          )
+        );
+      });
+
+      // 5. Categorization with applied date range
+      fireEvent.click(screen.getByRole('button', { name: /Categorize/i }));
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/ai\/responses\/categorize\/.*\?startDate=2026-11-01&endDate=2026-11-15/
+          )
+        );
+      });
+
+      // 6. Clear resets applied date range and AI calls revert to unfiltered
+      api.post.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Generate Summary/i }));
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/ai\/responses\/summary\/[^?]*$/)
+        );
+      });
+    });
+
+    it('M10.1: invalidates in-flight AI requests when date filter changes and prevents stale state overwrite', async () => {
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      let resolveAi;
+      const deferredAiPromise = new Promise((resolve) => {
+        resolveAi = resolve;
+      });
+
+      api.post.mockImplementationOnce(() => deferredAiPromise);
+
+      // Trigger AI summary
+      fireEvent.click(screen.getByRole('button', { name: /Generate Summary/i }));
+      expect(screen.getByText(/Generating\.\.\./i)).toBeTruthy();
+
+      // Change and apply filter while AI request is in-flight
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      // Wait for fetchData to finish reloading the page
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      // Generating status should be cleared and ready for new requests
+      expect(screen.queryByText(/Generating\.\.\./i)).toBeNull();
+      expect(screen.getByRole('button', { name: /Generate Summary/i }).disabled).toBe(false);
+
+      // Now resolve the stale in-flight AI promise with old data
+      resolveAi({
+        data: {
+          success: true,
+          data: {
+            overview: 'Stale outdated overview',
+            keyInsights: [],
+            caveats: []
+          }
+        }
+      });
+
+      // Wait a tick and verify stale overview did NOT overwrite state
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByText('Stale outdated overview')).toBeNull();
+    });
+
+    it('M11: applies keyword search, trims whitespace, combines with date filter, preserves across pagination/export, and clears', async () => {
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Keyword search')).toBeTruthy();
+      });
+
+      const searchInput = screen.getByLabelText('Keyword search');
+      expect(searchInput.placeholder).toBe('Search responses...');
+
+      // 1. Apply trimmed keyword search + date range
+      fireEvent.change(searchInput, { target: { value: '  refund  ' } });
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+      api.get.mockClear();
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/responses\/[^?]+\?page=1&limit=10&startDate=2026-11-01&endDate=2026-11-15&search=refund/
+          )
+        );
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/responses\/[^?]+\/analytics\?startDate=2026-11-01&endDate=2026-11-15&search=refund/
+          )
+        );
+      });
+
+      // Active filter badge should be visible
+      expect(screen.getByText(/Search:.*refund/)).toBeTruthy();
+
+      // 2. Export uses both applied search and date filters
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /\/api\/responses\/[^?]+\/export\?format=csv&startDate=2026-11-01&endDate=2026-11-15&search=refund/
+          ),
+          expect.any(Object)
+        );
+      });
+
+      // 3. Clear resets search and date range
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/responses\/[^?]+\?page=1&limit=10$/)
+        );
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/responses\/[^?]+\/analytics$/)
+        );
+      });
+      expect(screen.queryByText(/Search:.*refund/)).toBeNull();
+    });
+
+    it('M11.1: covers pagination retention/reset, JSON export, empty search state, Retry with filters, and stale-response protection', async () => {
+      // Initial load with 2 pages
+      api.get.mockImplementation((url) => {
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: { totalResponses: 15, completedResponses: 15, analytics: [] }
+            }
+          });
+        }
+        if (url.includes('/api/responses/')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: [{ _id: 'r1', createdAt: '2026-11-06T00:00:00Z', answers: [] }],
+              pagination: { page: url.includes('page=2') ? 2 : 1, limit: 10, total: 15, pages: 2 }
+            }
+          });
+        }
+        return Promise.resolve({
+          data: { success: true, data: { form: { _id: 'form-1', title: 'Test Form' } } }
+        });
+      });
+
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Next/i })).toBeTruthy();
+      });
+
+      // Navigate to page 2
+      fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/page=2/));
+      });
+
+      // Apply search -> resets to page=1
+      fireEvent.change(screen.getByLabelText('Keyword search'), { target: { value: 'alpha' } });
+      api.get.mockClear();
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/page=1&limit=10&search=alpha/));
+      });
+
+      // Pagination retains active search filter
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/page=2&limit=10&search=alpha/));
+      });
+
+      // JSON export uses active search filter
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /Export JSON/i }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(/\/export\?format=json&search=alpha/),
+          expect.any(Object)
+        );
+      });
+
+      // Empty search results state
+      api.get.mockImplementation((url) => {
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: { totalResponses: 0, completedResponses: 0, analytics: [] }
+            }
+          });
+        }
+        if (url.includes('/api/responses/')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: [],
+              pagination: { page: 1, limit: 10, total: 0, pages: 0 }
+            }
+          });
+        }
+        return Promise.resolve({
+          data: { success: true, data: { form: { _id: 'form-1', title: 'Test Form' } } }
+        });
+      });
+      fireEvent.change(screen.getByLabelText('Keyword search'), {
+        target: { value: 'nonexistent' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+      await waitFor(() => {
+        expect(screen.getByText('No matching responses')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
+      });
+
+      // API error + Retry retains applied search
+      api.get.mockRejectedValueOnce(new Error('Network error'));
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+      });
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/search=nonexistent/));
+      });
+    });
+
+    it('M11.2: prevents stale fetchResponses responses from overwriting newer page results', async () => {
+      // Initial load with 3 pages
+      api.get.mockImplementation((url) => {
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: { totalResponses: 25, completedResponses: 25, analytics: [] }
+            }
+          });
+        }
+        if (url.includes('/api/responses/')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: [
+                {
+                  _id: 'r1',
+                  createdAt: '2026-11-06T00:00:00Z',
+                  answers: [
+                    {
+                      questionId: { _id: 'q1', label: 'Q1', type: 'short_text' },
+                      value: 'Page 1 answer'
+                    }
+                  ]
+                }
+              ],
+              pagination: { page: 1, limit: 10, total: 25, pages: 3 }
+            }
+          });
+        }
+        return Promise.resolve({
+          data: { success: true, data: { form: { _id: 'form-1', title: 'Test Form' } } }
+        });
+      });
+
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByText('Page 1 answer')).toBeTruthy();
+      });
+
+      let resolveOlder;
+      const olderPromise = new Promise((resolve) => {
+        resolveOlder = resolve;
+      });
+      let resolveNewer;
+      const newerPromise = new Promise((resolve) => {
+        resolveNewer = resolve;
+      });
+
+      let listCallCount = 0;
+      api.get.mockImplementation((url) => {
+        if (url.includes('/api/responses/')) {
+          listCallCount += 1;
+          return listCallCount === 1 ? olderPromise : newerPromise;
+        }
+        return Promise.resolve({ data: { success: true, data: {} } });
+      });
+
+      // 1. Trigger older pagination request (Next -> page 2)
+      fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+
+      // 2. Trigger newer pagination request while older is still in-flight
+      fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+
+      // 3. Resolve newer request first
+      resolveNewer({
+        data: {
+          success: true,
+          data: [
+            {
+              _id: 'r-new',
+              createdAt: '2026-11-06T00:00:00Z',
+              answers: [
+                {
+                  questionId: { _id: 'q1', label: 'Q1', type: 'short_text' },
+                  value: 'Newer response answer'
+                }
+              ]
+            }
+          ],
+          pagination: { page: 2, limit: 10, total: 25, pages: 3 }
+        }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('Newer response answer')).toBeTruthy();
+      });
+
+      // 4. Resolve older request afterward and flush microtasks/React updates
+      await act(async () => {
+        resolveOlder({
+          data: {
+            success: true,
+            data: [
+              {
+                _id: 'r-old',
+                createdAt: '2026-11-05T00:00:00Z',
+                answers: [
+                  {
+                    questionId: { _id: 'q1', label: 'Q1', type: 'short_text' },
+                    value: 'Stale response answer'
+                  }
+                ]
+              }
+            ],
+            pagination: { page: 2, limit: 10, total: 25, pages: 3 }
+          }
+        });
+        await olderPromise;
+      });
+
+      // 5. Newer data remains; stale data never overwrites
+      expect(screen.getByText('Newer response answer')).toBeTruthy();
+      expect(screen.queryByText('Stale response answer')).toBeNull();
+    });
+
+    it('M11.2: empty-state Clear filters button clears both search and date filters and refetches unfiltered', async () => {
+      api.get.mockImplementation((url) => {
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: { totalResponses: 0, completedResponses: 0, analytics: [] }
+            }
+          });
+        }
+        if (url.includes('/api/responses/')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: [],
+              pagination: { page: 1, limit: 10, total: 0, pages: 0 }
+            }
+          });
+        }
+        return Promise.resolve({
+          data: { success: true, data: { form: { _id: 'form-1', title: 'Test Form' } } }
+        });
+      });
+
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByLabelText('Keyword search')).toBeTruthy();
+      });
+
+      fireEvent.change(screen.getByLabelText('Keyword search'), {
+        target: { value: 'nonexistent' }
+      });
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      await waitFor(() => {
+        expect(screen.getByText('No matching responses')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
+      });
+
+      api.get.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+      await waitFor(() => {
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/responses\/[^?]+\?page=1&limit=10$/)
+        );
+        expect(api.get).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/responses\/[^?]+\/analytics$/)
+        );
+      });
+      expect(screen.getByLabelText('Keyword search').value).toBe('');
+      expect(screen.getByLabelText('Start date (UTC)').value).toBe('');
+      expect(screen.getByLabelText('End date (UTC)').value).toBe('');
+    });
+
+    it('M11.2: AI summary, themes, and categorization receive appliedRange but never receive search parameter', async () => {
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      api.post.mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            overview: 'OK',
+            keyInsights: [],
+            caveats: [],
+            themes: [],
+            categories: [],
+            uncategorizedResponseIndexes: [],
+            uncategorizedResponseIds: [],
+            responseMap: {}
+          }
+        }
+      });
+
+      fireEvent.change(screen.getByLabelText('Keyword search'), { target: { value: 'refund' } });
+      fireEvent.change(screen.getByLabelText('Start date (UTC)'), {
+        target: { value: '2026-11-01' }
+      });
+      fireEvent.change(screen.getByLabelText('End date (UTC)'), {
+        target: { value: '2026-11-15' }
+      });
+      fireEvent.submit(screen.getByLabelText('Filter responses by date range'));
+
+      await waitFor(() => {
+        expect(screen.getByText('AI Summary')).toBeTruthy();
+      });
+
+      api.post.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /Generate Summary/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Extract Themes/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Categorize/i }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledTimes(3);
+      });
+
+      for (const [url] of api.post.mock.calls) {
+        expect(url).toContain('startDate=2026-11-01&endDate=2026-11-15');
+        expect(url).not.toContain('search=');
+      }
+    });
+
+    it('M13: deletes a single response using /api/responses/:formId/:responseId', async () => {
+      api.delete = vi.fn().mockResolvedValue({ data: { success: true } });
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /Delete response/i }).length).toBeGreaterThan(
+          0
+        );
+      });
+
+      fireEvent.click(screen.getAllByRole('button', { name: /Delete response/i })[0]);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /^Delete$/i })).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /^Delete$/i }));
+      await waitFor(() => {
+        expect(api.delete).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/api\/responses\/[^/]+\/[^/]+$/)
+        );
+      });
+    });
+
+    it('M15: renders KPI summary cards, timeline chart, Card/Table view toggle, and bulk delete', async () => {
+      api.get.mockImplementation((url) => {
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: {
+                totalResponses: 2,
+                summary: { totalResponses: 2, completedResponses: 2, completionRate: 100 },
+                timeline: [{ date: '2026-11-28', count: 2 }],
+                analytics: []
+              }
+            }
+          });
+        }
+        if (url.includes('/api/responses/')) {
+          return Promise.resolve({
+            data: {
+              success: true,
+              data: [
+                {
+                  _id: 'resp1',
+                  createdAt: '2026-11-28T10:00:00Z',
+                  answers: [{ questionId: { _id: 'q1', label: 'Name' }, value: 'Alice' }]
+                },
+                {
+                  _id: 'resp2',
+                  createdAt: '2026-11-28T11:00:00Z',
+                  answers: [{ questionId: { _id: 'q1', label: 'Name' }, value: 'Bob' }]
+                }
+              ],
+              pagination: { page: 1, limit: 10, total: 2, pages: 1 }
+            }
+          });
+        }
+        return Promise.resolve({
+          data: {
+            success: true,
+            data: {
+              form: {
+                _id: 'form1',
+                title: 'M15 Form',
+                questions: [{ _id: 'q1', label: 'Name', type: 'text' }]
+              }
+            }
+          }
+        });
+      });
+      api.post.mockResolvedValue({
+        data: { success: true, data: { deletedCount: 2, deletedIds: ['resp1', 'resp2'] } }
+      });
+
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('analytics-kpi-cards')).toBeTruthy();
+        expect(screen.getByTestId('submissions-timeline-chart')).toBeTruthy();
+        expect(screen.getByText('100%')).toBeTruthy();
+      });
+
+      // Switch to Table view
+      fireEvent.click(screen.getByRole('button', { name: /Table view/i }));
+      expect(screen.getByRole('table')).toBeTruthy();
+
+      // Select all on page and trigger bulk delete
+      fireEvent.click(screen.getByLabelText('Select all on page'));
+      expect(screen.getByText('2 selected')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /Delete Selected \(2\)/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /^Delete Selected$/i })).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^Delete Selected$/i }));
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/api\/responses\/[^/]+\/bulk-delete$/),
+          { responseIds: ['resp1', 'resp2'] }
+        );
+      });
+    });
+  });
+
+  describe('M25: Export Guard & Object URL Lifecycle', () => {
+    it('prevents overlapping exports and revokes object URLs', async () => {
+      let resolveExport;
+      api.get.mockImplementation((url) => {
+        if (url.includes('/export')) {
+          return new Promise((resolve) => {
+            resolveExport = resolve;
+          });
+        }
+        if (url.includes('/api/forms/')) {
+          return Promise.resolve({
+            data: { success: true, data: { form: { _id: '123', title: 'Survey' } } }
+          });
+        }
+        if (url.includes('/analytics')) {
+          return Promise.resolve({
+            data: { success: true, data: { totalResponses: 0, analytics: [] } }
+          });
+        }
+        return Promise.resolve({
+          data: { success: true, data: [], pagination: { pages: 0, page: 1, total: 0 } }
+        });
+      });
+
+      const createObjectURLSpy = vi.fn(() => 'blob:mock-url');
+      const revokeObjectURLSpy = vi.fn();
+      window.URL.createObjectURL = createObjectURLSpy;
+      window.URL.revokeObjectURL = revokeObjectURLSpy;
+
+      renderComponent();
+      const exportCsvBtn = await screen.findByRole('button', { name: /Export CSV/i });
+      fireEvent.click(exportCsvBtn);
+      fireEvent.click(exportCsvBtn);
+
+      const exportCalls = api.get.mock.calls.filter(([u]) => u.includes('/export'));
+      expect(exportCalls.length).toBe(1);
+      expect(exportCsvBtn.disabled).toBe(true);
+
+      resolveExport({ data: 'col1\nval1' });
+      await waitFor(() => {
+        expect(exportCsvBtn.disabled).toBe(false);
+        expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+      });
+
+      await waitFor(
+        () => {
+          expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:mock-url');
+        },
+        { timeout: 2000 }
+      );
     });
   });
 });

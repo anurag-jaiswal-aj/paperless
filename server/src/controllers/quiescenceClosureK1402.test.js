@@ -24,9 +24,7 @@ import InstanceLease, {
   INSTANCE_LEASE_SINGLETON_ID,
   INSTANCE_LEASE_STATUS
 } from '../models/instanceLease.js';
-import quiescenceService, {
-  isTtlMonitorDisabledByConfig
-} from '../services/quiescenceService.js';
+import quiescenceService, { isTtlMonitorDisabledByConfig } from '../services/quiescenceService.js';
 import {
   quiescenceGate,
   getInFlightMutationCount,
@@ -108,20 +106,30 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
       // Put lease into RECOVERY_REQUIRED
       await BackupLease.updateOne(
         { _id: BACKUP_LEASE_SINGLETON_ID },
-        { $set: { status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED, drainFailureReason: 'TEST_TIMEOUT' } }
+        {
+          $set: {
+            status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED,
+            drainFailureReason: 'TEST_TIMEOUT'
+          }
+        }
       );
       closeMutationAdmission('RECOVERY_REQUIRED');
 
       // Inject active in-flight mutation
       let resolveOp;
-      const pendingPromise = new Promise((resolve) => { resolveOp = resolve; });
+      const pendingPromise = new Promise((resolve) => {
+        resolveOp = resolve;
+      });
       trackMutationOperation(pendingPromise);
 
       try {
         expect(getInFlightMutationCount()).toBeGreaterThan(0);
 
         // Attempt recovery with force: true
-        const res = await quiescenceService.recoverFromDrainFailure({ force: true, operator: 'admin' });
+        const res = await quiescenceService.recoverFromDrainFailure({
+          force: true,
+          operator: 'admin'
+        });
 
         // Assert recovery was rejected
         expect(res.success).toBe(false);
@@ -146,7 +154,12 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
     it('F1-02: recoverFromDrainFailure({ force: true }) cannot bypass failed durable datastore drain', async () => {
       await BackupLease.updateOne(
         { _id: BACKUP_LEASE_SINGLETON_ID },
-        { $set: { status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED, drainFailureReason: 'TEST_TIMEOUT' } }
+        {
+          $set: {
+            status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED,
+            drainFailureReason: 'TEST_TIMEOUT'
+          }
+        }
       );
       closeMutationAdmission('RECOVERY_REQUIRED');
 
@@ -157,7 +170,10 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
       });
 
       try {
-        const res = await quiescenceService.recoverFromDrainFailure({ force: true, operator: 'admin' });
+        const res = await quiescenceService.recoverFromDrainFailure({
+          force: true,
+          operator: 'admin'
+        });
 
         expect(res.success).toBe(false);
         expect(['DATASTORE_NOT_DRAINED', 'DRAIN_PENDING']).toContain(res.reason);
@@ -174,7 +190,12 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
     it('F1-03: recoverFromDrainFailure({ force: true }) cannot bypass an active reconciliation scheduler', async () => {
       await BackupLease.updateOne(
         { _id: BACKUP_LEASE_SINGLETON_ID },
-        { $set: { status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED, drainFailureReason: 'TEST_TIMEOUT' } }
+        {
+          $set: {
+            status: BACKUP_LEASE_STATUS.RECOVERY_REQUIRED,
+            drainFailureReason: 'TEST_TIMEOUT'
+          }
+        }
       );
       closeMutationAdmission('RECOVERY_REQUIRED');
 
@@ -185,7 +206,10 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
       scheduler.isRunningBatch = true;
 
       try {
-        const res = await quiescenceService.recoverFromDrainFailure({ force: true, operator: 'admin' });
+        const res = await quiescenceService.recoverFromDrainFailure({
+          force: true,
+          operator: 'admin'
+        });
         expect(res.success).toBe(false);
         expect(res.reason).toBe('SCHEDULER_STILL_ACTIVE');
 
@@ -213,7 +237,9 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
 
       // Active mutation present
       let resolveOp;
-      const pendingPromise = new Promise((resolve) => { resolveOp = resolve; });
+      const pendingPromise = new Promise((resolve) => {
+        resolveOp = resolve;
+      });
       trackMutationOperation(pendingPromise);
 
       try {
@@ -240,7 +266,10 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
       scheduler.state = SCHEDULER_STATE.STOPPED;
       scheduler.isRunningBatch = false;
 
-      const res = await quiescenceService.recoverFromDrainFailure({ force: true, operator: 'admin' });
+      const res = await quiescenceService.recoverFromDrainFailure({
+        force: true,
+        operator: 'admin'
+      });
       expect(res.success).toBe(true);
       expect(res.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
 
@@ -673,7 +702,9 @@ describe('Phase 2D.1K.14.0.2: Quiescence State-Machine Closure & Adversarial Ver
       const regRes = await acquireInstanceLease({ instanceId: 'inst-secondary-boot' });
       expect(regRes.success).toBe(false);
       expect(regRes.reason).toBe('SYSTEM_QUIESCENCE_ACTIVE');
-      expect(regRes.message).toContain('Cannot register application instance while system is actively in quiescence');
+      expect(regRes.message).toContain(
+        'Cannot register application instance while system is actively in quiescence'
+      );
     });
 
     it('F5-03: quiescenceGate rejects mutating requests when durable status is RECOVERY_REQUIRED even if gate was OPEN', async () => {

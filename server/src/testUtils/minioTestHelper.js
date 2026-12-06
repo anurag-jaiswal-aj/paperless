@@ -79,7 +79,11 @@ export const isMinioHealthy = (url = MINIO_TEST_CONFIG.HEALTH_URL, timeoutMs = 1
  * @param {number} [timeoutMs=1000]
  * @returns {Promise<boolean>}
  */
-export const isTcpPortOpen = (port = MINIO_TEST_CONFIG.S3_PORT, host = '127.0.0.1', timeoutMs = 1000) => {
+export const isTcpPortOpen = (
+  port = MINIO_TEST_CONFIG.S3_PORT,
+  host = '127.0.0.1',
+  timeoutMs = 1000
+) => {
   return new Promise((resolve) => {
     const socket = new net.Socket();
     let status = false;
@@ -228,10 +232,10 @@ export const emptyTestBucket = async (
  */
 export const isContainerRunning = (containerName = MINIO_TEST_CONFIG.CONTAINER_NAME) => {
   try {
-    const output = execSync(
-      `docker ps --filter "name=^/${containerName}$" --format "{{.Names}}"`,
-      { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
-    ).trim();
+    const output = execSync(`docker ps --filter "name=^/${containerName}$" --format "{{.Names}}"`, {
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'ignore']
+    }).trim();
     return output === containerName;
   } catch {
     return false;
@@ -246,10 +250,7 @@ export const isContainerRunning = (containerName = MINIO_TEST_CONFIG.CONTAINER_N
  * @param {number} [options.maxWaitMs=20000]
  * @returns {Promise<{ endpoint: string, bucket: string, containerName: string }>}
  */
-export const startMinioTestContainer = async ({
-  ensureBucket = true,
-  maxWaitMs = 20000
-} = {}) => {
+export const startMinioTestContainer = async ({ ensureBucket = true, maxWaitMs = 20000 } = {}) => {
   const {
     CONTAINER_NAME,
     IMAGE,

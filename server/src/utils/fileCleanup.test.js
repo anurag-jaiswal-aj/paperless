@@ -8,7 +8,10 @@ describe('cleanupRequestTempFiles', () => {
   const createdFiles = [];
 
   const createTempFile = (prefix = 'test-cleanup') => {
-    const filePath = path.join(os.tmpdir(), `${prefix}-${Date.now()}-${Math.random().toString(36).substring(7)}.tmp`);
+    const filePath = path.join(
+      os.tmpdir(),
+      `${prefix}-${Date.now()}-${Math.random().toString(36).substring(7)}.tmp`
+    );
     fs.writeFileSync(filePath, 'dummy data');
     createdFiles.push(filePath);
     return filePath;
@@ -112,4 +115,3 @@ describe('cleanupRequestTempFiles', () => {
     unlinkSpy.mockRestore();
   });
 });
-

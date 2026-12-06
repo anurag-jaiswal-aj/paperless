@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import api from '../utils/api';
+import { validateSafeRegexPattern } from '../utils/regexSafety';
+import { getPublicFormThemeStyle } from '../utils/formTheme';
 import Loader from '../components/Loader';
 import { FiCheckCircle, FiAlertCircle } from 'react-icons/fi';
 
@@ -8,6 +10,78 @@ const generateIdempotencyKey = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
+export function validateQuestionAnswer(question, value) {
+  const isText = question.type === 'short_text' || question.type === 'long_text';
+  const isEmpty =
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (Array.isArray(value) && value.length === 0) ||
+    (isText && typeof value === 'string' && value.trim() === '');
+
+  if (isEmpty) {
+    return question.required ? `Please answer: ${question.label}` : null;
+  }
+
+  const rules =
+    question.validation && typeof question.validation === 'object' ? question.validation : {};
+
+  if (question.type === 'number') {
+    if (typeof value !== 'number' && typeof value !== 'string') {
+      return 'Please enter a valid number.';
+    }
+    const num = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(num) || String(value).trim() === '') {
+      return 'Please enter a valid number.';
+    }
+    if (typeof rules.min === 'number' && Number.isFinite(rules.min) && num < rules.min) {
+      return `Must be at least ${rules.min}.`;
+    }
+    if (typeof rules.max === 'number' && Number.isFinite(rules.max) && num > rules.max) {
+      return `Must be at most ${rules.max}.`;
+    }
+    return null;
+  }
+
+  if (question.type === 'email') {
+    const str = String(value);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str)) {
+      return 'Please enter a valid email address.';
+    }
+  }
+
+  if (isText || question.type === 'email') {
+    const str = String(value);
+    if (typeof rules.minLength === 'number' && str.length < rules.minLength) {
+      return `Must be at least ${rules.minLength} characters.`;
+    }
+    if (typeof rules.maxLength === 'number' && str.length > rules.maxLength) {
+      return `Must be at most ${rules.maxLength} characters.`;
+    }
+    if (isText && typeof rules.pattern === 'string' && rules.pattern.length > 0) {
+      const patternCheck = validateSafeRegexPattern(rules.pattern);
+      if (!patternCheck.valid) {
+        return 'Invalid validation pattern configured.';
+      }
+      const regex = new RegExp(rules.pattern);
+      if (!regex.test(str)) {
+        return 'Value does not match the required format.';
+      }
+    }
+    return null;
+  }
+
+  if ((question.type === 'file' || question.type === 'file_upload') && value instanceof File) {
+    if (value.size > MAX_FILE_SIZE_BYTES) {
+      return `File "${value.name}" exceeds maximum allowed size of 5MB`;
+    }
+  }
+
+  return null;
+}
 
 const PublicForm = () => {
   const { id } = useParams();
@@ -18,6 +92,7 @@ const PublicForm = () => {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const isSubmittingRef = useRef(false);
   const idempotencyKeyRef = useRef('');
 
@@ -70,10 +145,20 @@ const PublicForm = () => {
 
   const handleAnswerChange = (questionId, value) => {
     idempotencyKeyRef.current = generateIdempotencyKey();
-    setAnswers({
-      ...answers,
+    setAnswers((prev) => ({
+      ...prev,
       [questionId]: value
-    });
+    }));
+    if (fieldErrors[questionId]) {
+      const q = questions.find((item) => item._id === questionId);
+      const nextMsg = q ? validateQuestionAnswer(q, value) : null;
+      setFieldErrors((prev) => {
+        const updated = { ...prev };
+        if (nextMsg) updated[questionId] = nextMsg;
+        else delete updated[questionId];
+        return updated;
+      });
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -83,30 +168,36 @@ const PublicForm = () => {
     }
     setError('');
 
-    // Validate required questions (only visible ones)
     const visibleQuestions = questions.filter(isQuestionVisible);
-    const requiredQuestions = visibleQuestions.filter((q) => q.required);
-    for (const q of requiredQuestions) {
-      if (
-        answers[q._id] === undefined ||
-        answers[q._id] === '' ||
-        (Array.isArray(answers[q._id]) && answers[q._id].length === 0)
-      ) {
-        setError(`Please answer: ${q.label}`);
-        return;
+    const nextFieldErrors = {};
+    let firstInvalidId = null;
+
+    for (const q of visibleQuestions) {
+      const msg = validateQuestionAnswer(q, answers[q._id]);
+      if (msg) {
+        nextFieldErrors[q._id] = msg;
+        if (!firstInvalidId) firstInvalidId = q._id;
       }
     }
 
-    // Client-side file validation (5MB max)
-    const MAX_FILE_SIZE = 5 * 1024 * 1024;
-    for (const q of visibleQuestions) {
-      if (q.type === 'file' && answers[q._id] instanceof File) {
-        if (answers[q._id].size > MAX_FILE_SIZE) {
-          setError(`File "${answers[q._id].name}" exceeds maximum allowed size of 5MB`);
-          return;
+    if (firstInvalidId) {
+      setFieldErrors(nextFieldErrors);
+      setError('Please fix the highlighted errors before submitting.');
+      const target = document.getElementById(`question-${firstInvalidId}`);
+      if (target) {
+        if (target.tagName === 'FIELDSET') {
+          const focusable = target.querySelector(
+            'input:not([disabled]):not([type="hidden"]), button:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+          );
+          focusable?.focus();
+        } else {
+          target.focus();
         }
       }
+      return;
     }
+
+    setFieldErrors({});
 
     isSubmittingRef.current = true;
     setSubmitting(true);
@@ -175,15 +266,21 @@ const PublicForm = () => {
 
   const renderQuestion = (question) => {
     const questionId = question._id;
+    const fieldError = fieldErrors[questionId];
+    const ariaInvalid = fieldError ? 'true' : undefined;
+    const ariaDescribedBy = fieldError ? `question-error-${questionId}` : undefined;
 
     switch (question.type) {
       case 'short_text':
         return (
           <input
+            id={`question-${questionId}`}
             type="text"
             value={answers[questionId] || ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input"
             placeholder="Your answer"
           />
@@ -192,9 +289,12 @@ const PublicForm = () => {
       case 'long_text':
         return (
           <textarea
+            id={`question-${questionId}`}
             value={answers[questionId] || ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             rows={4}
             className="input"
             placeholder="Your answer"
@@ -204,10 +304,13 @@ const PublicForm = () => {
       case 'number':
         return (
           <input
+            id={`question-${questionId}`}
             type="number"
-            value={answers[questionId] || ''}
+            value={answers[questionId] ?? ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input"
             placeholder="Your answer"
           />
@@ -216,10 +319,13 @@ const PublicForm = () => {
       case 'email':
         return (
           <input
+            id={`question-${questionId}`}
             type="email"
             value={answers[questionId] || ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input"
             placeholder="Your answer"
           />
@@ -273,9 +379,12 @@ const PublicForm = () => {
       case 'dropdown':
         return (
           <select
+            id={`question-${questionId}`}
             value={answers[questionId] || ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input"
           >
             <option value="">Select an option</option>
@@ -294,6 +403,7 @@ const PublicForm = () => {
               <button
                 key={rating}
                 type="button"
+                aria-pressed={answers[questionId] === rating}
                 onClick={() => handleAnswerChange(questionId, rating)}
                 className={`w-12 h-12 rounded-xl border-2 font-bold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
                   answers[questionId] === rating
@@ -310,29 +420,40 @@ const PublicForm = () => {
       case 'date':
         return (
           <input
+            id={`question-${questionId}`}
             type="date"
             value={answers[questionId] || ''}
             onChange={(e) => handleAnswerChange(questionId, e.target.value)}
             required={question.required}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input"
           />
         );
 
       case 'file':
+      case 'file_upload':
         return (
           <input
+            id={`question-${questionId}`}
             type="file"
             accept="image/jpeg,image/png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             onChange={(e) => {
-              const file = e.target.files[0];
-              if (file && file.size > 5 * 1024 * 1024) {
-                setError(`File "${file.name}" exceeds maximum allowed size of 5MB`);
-              } else {
-                setError('');
-              }
+              const file = e.target.files?.[0];
               handleAnswerChange(questionId, file);
+              setFieldErrors((prev) => {
+                const updated = { ...prev };
+                if (file && file.size > MAX_FILE_SIZE_BYTES) {
+                  updated[questionId] = `File "${file.name}" exceeds maximum allowed size of 5MB`;
+                } else {
+                  delete updated[questionId];
+                }
+                return updated;
+              });
             }}
             required={question.required && !answers[questionId]}
+            aria-invalid={ariaInvalid}
+            aria-describedby={ariaDescribedBy}
             className="input file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-gray-100 dark:file:bg-surface-input file:text-black dark:file:text-text-primary"
           />
         );
@@ -359,60 +480,188 @@ const PublicForm = () => {
           </div>
           <h2 className="text-2xl font-bold mb-3">Oops!</h2>
           <p className="opacity-70">{error}</p>
+          <Link to="/" className="btn btn-primary mt-6 inline-block">
+            Go Home
+          </Link>
         </div>
       </div>
     );
   }
 
   if (submitted) {
+    const confirmationTitle = form?.settings?.confirmationTitle || 'Thank You!';
+    const confirmationMessage =
+      form?.settings?.confirmationMessage || 'Your response has been recorded successfully.';
     return (
       <div className="flex-1 flex items-center justify-center px-4 theme-transition">
         <div className="text-center card p-12 max-w-md w-full">
           <div className="bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
             <FiCheckCircle size={40} />
           </div>
-          <h1 className="text-3xl font-bold mb-3">Thank You!</h1>
-          <p className="opacity-70 text-lg">Your response has been recorded successfully.</p>
+          <h1 className="text-3xl font-bold mb-3">{confirmationTitle}</h1>
+          <p className="opacity-70 text-lg">{confirmationMessage}</p>
         </div>
       </div>
     );
   }
 
+  const isOwnerDraftPreview = Boolean(form?.status && form.status !== 'published');
+
+  if (!isOwnerDraftPreview && form?.isAcceptingResponses === false) {
+    const unavailableText =
+      form.unavailableReason === 'NOT_OPEN_YET'
+        ? 'This form is not open yet.'
+        : form?.settings?.closedMessage || 'This form is no longer accepting responses.';
+    return (
+      <div className="flex-1 flex items-center justify-center px-4 theme-transition">
+        <div className="text-center card p-12 max-w-md w-full">
+          <h1 className="text-2xl font-bold mb-3">{form.title}</h1>
+          <p className="opacity-75 text-base">{unavailableText}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const { safeTheme, themeStyle } = getPublicFormThemeStyle(form?.theme);
+
   return (
-    <div className="flex-1 py-16 md:py-24 px-4 theme-transition">
+    <div
+      className="flex-1 py-16 md:py-24 px-4 theme-transition"
+      style={{
+        ...themeStyle,
+        backgroundColor: themeStyle['--form-bg'] || undefined
+      }}
+    >
       <div className="container mx-auto max-w-3xl">
+        {isOwnerDraftPreview && (
+          <div
+            role="status"
+            className="mb-6 p-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-sm font-medium"
+          >
+            Draft Preview — This form is currently {form.status} and is not accepting public
+            submissions.
+          </div>
+        )}
         <div
           className={`card p-8 md:p-10 mb-8 border-t-8 border-t-gray-900 dark:border-t-text-primary`}
+          style={{
+            borderTopColor: themeStyle['--form-accent'] || undefined
+          }}
         >
+          {(safeTheme.logoUrl || safeTheme.headerText) && (
+            <div className="flex items-center gap-3 mb-4">
+              {safeTheme.logoUrl && (
+                <img
+                  src={safeTheme.logoUrl}
+                  alt="Form logo"
+                  className="h-10 w-10 object-contain rounded"
+                />
+              )}
+              {safeTheme.headerText && (
+                <p className="text-sm font-medium opacity-80">{safeTheme.headerText}</p>
+              )}
+            </div>
+          )}
           <h1 className="text-3xl md:text-4xl font-extrabold mb-4">{form.title}</h1>
           {form.description && <p className="opacity-70 text-lg">{form.description}</p>}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-8">
           {error && (
-            <div className="p-4 rounded-xl bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400 border border-red-200 dark:border-red-800 flex items-center gap-3">
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400 border border-red-200 dark:border-red-800 flex items-center gap-3"
+            >
               <FiAlertCircle className="w-5 h-5 flex-shrink-0" />
               <p>{error}</p>
             </div>
           )}
 
-          {questions.filter(isQuestionVisible).map((question) => (
-            <div key={question._id} className={`card p-6 md:p-8`}>
-              <label className="block mb-5">
-                <span className="font-semibold text-lg md:text-xl">
-                  {question.label}
-                  {question.required && (
-                    <span className="text-red-600 dark:text-red-400 ml-1.5">*</span>
-                  )}
-                </span>
-              </label>
-              {renderQuestion(question)}
-            </div>
-          ))}
+          {questions.filter(isQuestionVisible).map((question) => {
+            const isGrouped = ['single_choice', 'multiple_choice', 'checkbox', 'rating'].includes(
+              question.type
+            );
+            const hasError = Boolean(fieldErrors[question._id]);
+            const errorId = hasError ? `question-error-${question._id}` : undefined;
+
+            return (
+              <div key={question._id} className="card p-6 md:p-8">
+                {isGrouped ? (
+                  <fieldset
+                    id={`question-${question._id}`}
+                    aria-invalid={hasError ? 'true' : 'false'}
+                    aria-describedby={errorId}
+                    className="border-0 p-0 m-0 min-w-0"
+                  >
+                    <legend className="block w-full p-0 mb-5 font-semibold text-lg md:text-xl">
+                      {question.label}
+                      {question.required && (
+                        <>
+                          <span
+                            className="text-red-600 dark:text-red-400 ml-1.5"
+                            aria-hidden="true"
+                          >
+                            *
+                          </span>
+                          <span className="sr-only"> (required)</span>
+                        </>
+                      )}
+                    </legend>
+                    {renderQuestion(question)}
+                  </fieldset>
+                ) : (
+                  <>
+                    <label htmlFor={`question-${question._id}`} className="block mb-5">
+                      <span className="font-semibold text-lg md:text-xl">
+                        {question.label}
+                        {question.required && (
+                          <>
+                            <span
+                              className="text-red-600 dark:text-red-400 ml-1.5"
+                              aria-hidden="true"
+                            >
+                              *
+                            </span>
+                            <span className="sr-only"> (required)</span>
+                          </>
+                        )}
+                      </span>
+                    </label>
+                    {renderQuestion(question)}
+                  </>
+                )}
+                {hasError && (
+                  <p
+                    id={`question-error-${question._id}`}
+                    className="text-sm text-red-600 dark:text-red-400 mt-2"
+                  >
+                    {fieldErrors[question._id]}
+                  </p>
+                )}
+              </div>
+            );
+          })}
 
           <div className="pt-4">
-            <button type="submit" disabled={submitting} className="btn btn-lg w-full btn-primary">
-              {submitting ? 'Submitting...' : 'Submit Response'}
+            <button
+              type="submit"
+              disabled={submitting || isOwnerDraftPreview}
+              className="btn btn-lg w-full btn-primary"
+              style={
+                themeStyle['--form-accent']
+                  ? {
+                      backgroundColor: themeStyle['--form-accent'],
+                      borderColor: themeStyle['--form-accent'],
+                      color: themeStyle['--form-on-accent']
+                    }
+                  : undefined
+              }
+            >
+              {isOwnerDraftPreview
+                ? 'Submission Disabled in Draft Preview'
+                : submitting
+                  ? 'Submitting...'
+                  : 'Submit Response'}
             </button>
           </div>
         </form>

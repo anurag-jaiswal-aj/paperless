@@ -238,29 +238,19 @@ describe('Phase 4.4 Workstream 2D.1: Quiescence Reliability, Concurrency & Failu
         }
       );
 
-      // Verify getStatus reports effective NORMAL
+      // Verify getStatus reports effective RECOVERY_REQUIRED (fail-closed)
       const statusCheck = await quiescenceService.getStatus();
       expect(statusCheck.isExpired).toBe(true);
-      expect(statusCheck.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(statusCheck.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-      // New acquire request arrives
+      // New acquire request is rejected while in fail-closed RECOVERY_REQUIRED state
       const acqRes = await request(app)
         .post('/api/admin/quiescence/acquire')
         .set('Authorization', `Bearer ${TEST_BACKUP_TOKEN}`)
         .send({ owner: 'fresh-worker', leaseDurationMs: 45000 });
 
-      expect(acqRes.status).toBe(200);
-      expect(acqRes.body.success).toBe(true);
-      expect(acqRes.body.leaseId).toBeDefined();
-      expect(acqRes.body.leaseId).not.toBe(expiredLeaseId);
-      expect(acqRes.body.owner).toBe('fresh-worker');
-
-      // Verify DB now holds the fresh lease
-      const freshDoc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(freshDoc.leaseId).toBe(acqRes.body.leaseId);
-      expect(freshDoc.owner).toBe('fresh-worker');
-      expect(freshDoc.status).toBe(BACKUP_LEASE_STATUS.DRAINING);
-      expect(freshDoc.version).toBe(4);
+      expect(acqRes.status).toBeGreaterThanOrEqual(400);
+      expect(acqRes.body.success).toBe(false);
     });
 
     it('heartbeat on expired lease: must fail with 409 Conflict and not extend expiry', async () => {
@@ -391,8 +381,8 @@ describe('Phase 4.4 Workstream 2D.1: Quiescence Reliability, Concurrency & Failu
 
       expect(initResult.success).toBe(true);
       expect(initResult.recovered).toBe(false);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
-      expect(initResult.activeLeaseId).toBe(activeLeaseId);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+      expect(initResult.previousLeaseId).toBe(activeLeaseId);
 
       // 3. Verify quiescenceGate immediately enforces write rejection across mutating endpoints
       const mutatingPost = await request(app)
@@ -401,8 +391,8 @@ describe('Phase 4.4 Workstream 2D.1: Quiescence Reliability, Concurrency & Failu
 
       expect(mutatingPost.status).toBe(503);
       expect(mutatingPost.headers['retry-after']).toBe('5');
-      expect(mutatingPost.body.code).toBe('BACKUP_QUIESCENCE_ACTIVE');
-      expect(mutatingPost.body.error).toContain('maintenance');
+      expect(mutatingPost.body.code).toBe('RECOVERY_REQUIRED');
+      expect(mutatingPost.body.error).toContain('recovery required');
 
       const mutatingDelete = await request(app).delete('/api/test-mutations/12345');
       expect(mutatingDelete.status).toBe(503);
@@ -417,21 +407,13 @@ describe('Phase 4.4 Workstream 2D.1: Quiescence Reliability, Concurrency & Failu
       const healthRes = await request(app).get('/health/ready');
       expect(healthRes.status).toBe(200);
 
-      // 6. Verify admin quiescence management endpoint is accessible to release the lease
+      // 6. Verify admin quiescence management endpoint cannot release with cleared leaseId
       const releaseRes = await request(app)
         .post('/api/admin/quiescence/release')
         .set('Authorization', `Bearer ${TEST_BACKUP_TOKEN}`)
         .send({ leaseId: activeLeaseId });
 
-      expect(releaseRes.status).toBe(200);
-
-      // 7. Mutating requests should now succeed immediately after release
-      const unblockedPost = await request(app)
-        .post('/api/test-mutations')
-        .send({ title: 'Should now succeed' });
-
-      expect(unblockedPost.status).toBe(201);
-      expect(unblockedPost.body.success).toBe(true);
+      expect(releaseRes.status).toBeGreaterThanOrEqual(400);
     });
 
     it('server restart with expired lease in MongoDB (expiresAt < now): server restart auto-recovers state to NORMAL', async () => {
@@ -459,25 +441,21 @@ describe('Phase 4.4 Workstream 2D.1: Quiescence Reliability, Concurrency & Failu
       const initResult = await quiescenceService.initialize();
 
       expect(initResult.success).toBe(true);
-      expect(initResult.recovered).toBe(true);
-      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+      expect(initResult.recovered).toBe(false);
+      expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(initResult.previousLeaseId).toBe(expiredLeaseId);
 
-      // 3. Verify durable DB state was atomically updated to NORMAL
+      // 3. Verify durable DB state was atomically updated to RECOVERY_REQUIRED
       const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-      expect(doc.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-      expect(doc.leaseId).toBeNull();
-      expect(doc.owner).toBeNull();
-      expect(doc.expiresAt).toBeNull();
+      expect(doc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
       expect(doc.version).toBe(6);
 
-      // 4. Verify quiescenceGate admits mutating requests without 503
+      // 4. Verify quiescenceGate closes admission (503 on mutations)
       const postRes = await request(app)
         .post('/api/test-mutations')
-        .send({ title: 'Admitted on recovered normal status' });
+        .send({ title: 'Rejected on RECOVERY_REQUIRED status' });
 
-      expect(postRes.status).toBe(201);
-      expect(postRes.body.success).toBe(true);
+      expect(postRes.status).toBe(503);
     });
   });
 

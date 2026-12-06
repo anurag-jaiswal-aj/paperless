@@ -24,6 +24,7 @@ import {
 import { submitResponse, deleteResponse } from './responseController.js';
 import { SubmissionReservationManager } from '../utils/submissionReservationManager.js';
 import storageService from '../services/StorageService.js';
+import s3Provider from '../services/S3StorageProvider.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
 
@@ -139,17 +140,17 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
 
     activeS3Objects = new Map();
 
-    vi.spyOn(storageService, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
+    vi.spyOn(s3Provider, 'uploadFile').mockImplementation(async (fileStream, key, mime) => {
       activeS3Objects.set(key, { mime, timestamp: Date.now() });
-      return key;
+      return { key, etag: '"mock-etag"', size: 128 };
     });
 
-    vi.spyOn(storageService, 'deleteFile').mockImplementation(async (key) => {
+    vi.spyOn(s3Provider, 'deleteFile').mockImplementation(async (key) => {
       activeS3Objects.delete(key);
       return Promise.resolve();
     });
 
-    vi.spyOn(storageService, 'deleteFiles').mockImplementation(async (keys) => {
+    vi.spyOn(s3Provider, 'deleteFiles').mockImplementation(async (keys) => {
       const deletedKeys = [];
       for (const k of keys) {
         activeS3Objects.delete(k);
@@ -158,13 +159,13 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       return { success: true, deletedKeys, failedKeys: [], totalRequested: keys.length };
     });
 
-    vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
+    vi.spyOn(s3Provider, 'copyFile').mockImplementation(async (sourceKey, destinationKey) => {
       const obj = activeS3Objects.get(sourceKey);
       activeS3Objects.set(
         destinationKey,
         obj || { mime: 'application/octet-stream', timestamp: Date.now() }
       );
-      return destinationKey;
+      return { key: destinationKey, etag: '"mock-copy-etag"' };
     });
 
     vi.spyOn(storageService, 'listObjectsByPrefix').mockImplementation(async (prefix) => {
@@ -1180,9 +1181,23 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
   // --------------------------------------------------------------------------
   describe('Phase 4.3.6: Controller-Driven Integration Tests (AUD-TEST-02)', () => {
     it('AUD-TEST-02 Test A: Multi-file HTTP submission handles partial promotion failure and cleans up orphaned storage files', async () => {
-      const form = await Form.create({ ownerId: userId, title: 'Multi-File Form', status: 'published' });
-      const q1 = await Question.create({ formId: form._id, type: 'file', label: 'File 1', order: 0 });
-      const q2 = await Question.create({ formId: form._id, type: 'file', label: 'File 2', order: 1 });
+      const form = await Form.create({
+        ownerId: userId,
+        title: 'Multi-File Form',
+        status: 'published'
+      });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'File 1',
+        order: 0
+      });
+      const q2 = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'File 2',
+        order: 1
+      });
 
       const tmp1 = createTempPdfFile();
       const tmp2 = createTempPdfFile();
@@ -1240,14 +1255,31 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
           expect(activeS3Objects.has(key)).toBe(false);
         }
       } finally {
-        try { fs.unlinkSync(tmp1); } catch (e) { void e; }
-        try { fs.unlinkSync(tmp2); } catch (e) { void e; }
+        try {
+          fs.unlinkSync(tmp1);
+        } catch (e) {
+          void e;
+        }
+        try {
+          fs.unlinkSync(tmp2);
+        } catch (e) {
+          void e;
+        }
       }
     });
 
     it('AUD-TEST-02 Test B: In-flight CopyObject delayed during HTTP submission races with sweeper without data loss', async () => {
-      const form = await Form.create({ ownerId: userId, title: 'In-Flight Copy Form', status: 'published' });
-      const q1 = await Question.create({ formId: form._id, type: 'file', label: 'File 1', order: 0 });
+      const form = await Form.create({
+        ownerId: userId,
+        title: 'In-Flight Copy Form',
+        status: 'published'
+      });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'File 1',
+        order: 0
+      });
 
       const tmp1 = createTempPdfFile();
       const copyStarted = createDeferred();
@@ -1255,12 +1287,12 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       let promotedKey = null;
 
       try {
-        vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destKey) => {
+        vi.spyOn(s3Provider, 'copyFile').mockImplementation(async (sourceKey, destKey) => {
           promotedKey = destKey;
           copyStarted.resolve();
           await allowCopyFinish.promise;
           activeS3Objects.set(destKey, { mime: 'application/pdf', timestamp: Date.now() });
-          return destKey;
+          return { key: destKey, etag: '"mock-copy-etag"' };
         });
 
         const subPromise = (async () =>
@@ -1301,13 +1333,26 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       } finally {
         copyStarted.resolve();
         allowCopyFinish.resolve();
-        try { fs.unlinkSync(tmp1); } catch (e) { void e; }
+        try {
+          fs.unlinkSync(tmp1);
+        } catch (e) {
+          void e;
+        }
       }
     });
 
     it('AUD-TEST-02 Test C: Client abort during copyFile halts promotion, rolls back transaction, and cleans up orphaned objects', async () => {
-      const form = await Form.create({ ownerId: userId, title: 'Client Abort Form', status: 'published' });
-      const q1 = await Question.create({ formId: form._id, type: 'file', label: 'File 1', order: 0 });
+      const form = await Form.create({
+        ownerId: userId,
+        title: 'Client Abort Form',
+        status: 'published'
+      });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'File 1',
+        order: 0
+      });
 
       const tmp1 = createTempPdfFile();
       const copyStarted = createDeferred();
@@ -1317,18 +1362,20 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       try {
         const releaseSpy = vi.spyOn(SubmissionReservationManager, 'release');
 
-        vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destKey, options) => {
-          capturedDestKey = destKey;
-          copyStarted.resolve();
-          await allowCopyFinish.promise;
-          if (options?.abortSignal?.aborted) {
-            const abortErr = new Error('Copy aborted');
-            abortErr.name = 'AbortError';
-            throw abortErr;
+        vi.spyOn(storageService, 'copyFile').mockImplementation(
+          async (sourceKey, destKey, options) => {
+            capturedDestKey = destKey;
+            copyStarted.resolve();
+            await allowCopyFinish.promise;
+            if (options?.abortSignal?.aborted) {
+              const abortErr = new Error('Copy aborted');
+              abortErr.name = 'AbortError';
+              throw abortErr;
+            }
+            activeS3Objects.set(destKey, { mime: 'application/pdf', timestamp: Date.now() });
+            return destKey;
           }
-          activeS3Objects.set(destKey, { mime: 'application/pdf', timestamp: Date.now() });
-          return destKey;
-        });
+        );
 
         let subReqInstance;
         const subPromise = (async () => {
@@ -1391,13 +1438,26 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       } finally {
         copyStarted.resolve();
         allowCopyFinish.resolve();
-        try { fs.unlinkSync(tmp1); } catch (e) { void e; }
+        try {
+          fs.unlinkSync(tmp1);
+        } catch (e) {
+          void e;
+        }
       }
     });
 
     it('AUD-TEST-02 Test D: Late-arriving CopyObject completes after pass 1 tombstone reconciliation and is purged by pass 2 without data loss', async () => {
-      const form = await Form.create({ ownerId: userId, title: 'Late Copy Form', status: 'published' });
-      const q1 = await Question.create({ formId: form._id, type: 'file', label: 'File 1', order: 0 });
+      const form = await Form.create({
+        ownerId: userId,
+        title: 'Late Copy Form',
+        status: 'published'
+      });
+      const q1 = await Question.create({
+        formId: form._id,
+        type: 'file',
+        label: 'File 1',
+        order: 0
+      });
 
       const tmp1 = createTempPdfFile();
       const copyStarted = createDeferred();
@@ -1409,34 +1469,36 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
 
         // Mock copyFile: signals admission, spawns background simulated remote S3 task,
         // and rejects locally when the client aborts to simulate TCP socket termination.
-        vi.spyOn(storageService, 'copyFile').mockImplementation(async (sourceKey, destKey, options) => {
-          capturedDestKey = destKey;
-          copyStarted.resolve();
+        vi.spyOn(storageService, 'copyFile').mockImplementation(
+          async (sourceKey, destKey, options) => {
+            capturedDestKey = destKey;
+            copyStarted.resolve();
 
-          // Background simulation of the remote S3 server finishing the CopyObject
-          const remoteS3Task = (async () => {
-            await allowRemoteCopyFinish.promise;
-            activeS3Objects.set(destKey, { mime: 'application/pdf', timestamp: Date.now() });
-          })();
-          remoteS3Task.catch(() => {});
+            // Background simulation of the remote S3 server finishing the CopyObject
+            const remoteS3Task = (async () => {
+              await allowRemoteCopyFinish.promise;
+              activeS3Objects.set(destKey, { mime: 'application/pdf', timestamp: Date.now() });
+            })();
+            remoteS3Task.catch(() => {});
 
-          if (options?.abortSignal) {
-            if (options.abortSignal.aborted) {
-              const abortErr = new Error('Copy aborted by client');
-              abortErr.name = 'AbortError';
-              throw abortErr;
-            }
-            await new Promise((resolve, reject) => {
-              const onAbort = () => {
+            if (options?.abortSignal) {
+              if (options.abortSignal.aborted) {
                 const abortErr = new Error('Copy aborted by client');
                 abortErr.name = 'AbortError';
-                reject(abortErr);
-              };
-              options.abortSignal.addEventListener('abort', onAbort, { once: true });
-            });
+                throw abortErr;
+              }
+              await new Promise((resolve, reject) => {
+                const onAbort = () => {
+                  const abortErr = new Error('Copy aborted by client');
+                  abortErr.name = 'AbortError';
+                  reject(abortErr);
+                };
+                options.abortSignal.addEventListener('abort', onAbort, { once: true });
+              });
+            }
+            return destKey;
           }
-          return destKey;
-        });
+        );
 
         let subReqInstance;
         const subPromise = (async () => {
@@ -1532,7 +1594,11 @@ describe('Stage 4.3.5 B1: Replica Set Multi-Document Transaction Integration & A
       } finally {
         copyStarted.resolve();
         allowRemoteCopyFinish.resolve();
-        try { fs.unlinkSync(tmp1); } catch (e) { void e; }
+        try {
+          fs.unlinkSync(tmp1);
+        } catch (e) {
+          void e;
+        }
       }
     });
   });

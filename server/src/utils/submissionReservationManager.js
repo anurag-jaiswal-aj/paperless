@@ -5,10 +5,7 @@ import SubmissionReservation from '../models/submissionReservation.js';
 import storageService from '../services/StorageService.js';
 import { logger } from './logger.js';
 import { withRequiredTransaction } from './dbTransaction.js';
-import {
-  registerWorkerTask,
-  shouldPauseWorker
-} from '../services/workerCoordinationService.js';
+import { registerWorkerTask, shouldPauseWorker } from '../services/workerCoordinationService.js';
 
 export const SUBMISSION_LEASE_TTL_MS = 30000;
 export const HEARTBEAT_INTERVAL_MS = 10000;
@@ -73,69 +70,79 @@ export class SubmissionReservationManager {
     const leaseId = crypto.randomUUID();
     const fenceToken = crypto.randomUUID();
 
-    return withRequiredTransaction(async (session) => {
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + ttlMs);
+    return withRequiredTransaction(
+      async (session) => {
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + ttlMs);
 
-      const updatedForm = await Form.findOneAndUpdate(
-        {
-          _id: formId,
-          status: 'published',
-          ...buildNoActiveDeletionLeaseFilter(now)
-        },
-        {
-          $inc: { activeSubmissions: 1, lifecycleVersion: 1 },
-          $max: { activeSubmissionsExpiresAt: expiresAt },
-          $set: { updatedAt: now }
-        },
-        { session, new: true }
-      );
-
-      if (!updatedForm) {
-        const existingForm = await Form.findById(formId).session(session);
-        if (!existingForm) {
-          return { success: false, statusCode: 404, message: 'Form not found' };
-        }
-        const hasActiveDeletionLease = Boolean(
-          existingForm.deletionProgress?.leaseId &&
-          existingForm.deletionProgress?.leaseExpiresAt &&
-          new Date(existingForm.deletionProgress.leaseExpiresAt) >= now
-        );
-        if (['deleting', 'delete_failed'].includes(existingForm.status) || hasActiveDeletionLease) {
-          return { success: false, statusCode: 409, message: 'Form is currently being deleted' };
-        }
-        return { success: false, statusCode: 403, message: 'This form is not accepting responses' };
-      }
-
-      await SubmissionReservation.create(
-        [
+        const updatedForm = await Form.findOneAndUpdate(
           {
-            formId,
-            leaseId,
-            fenceToken,
-            barrierGeneration: 0,
-            status: 'active',
-            expiresAt,
-            vacuumAt: null,
-            stagedKeys: [],
-            counterReleased: false,
-            submittedBy: options.submittedBy || 'anonymous',
-            createdAt: now,
-            updatedAt: now
-          }
-        ],
-        { session }
-      );
+            _id: formId,
+            status: 'published',
+            ...buildNoActiveDeletionLeaseFilter(now)
+          },
+          {
+            $inc: { activeSubmissions: 1, lifecycleVersion: 1 },
+            $max: { activeSubmissionsExpiresAt: expiresAt },
+            $set: { updatedAt: now }
+          },
+          { session, new: true }
+        );
 
-      return {
-        success: true,
-        leaseId,
-        fenceToken,
-        barrierGeneration: 0,
-        expiresAt,
-        form: updatedForm
-      };
-    }, { partitionKey: String(formId) });
+        if (!updatedForm) {
+          const existingForm = await Form.findById(formId).session(session);
+          if (!existingForm) {
+            return { success: false, statusCode: 404, message: 'Form not found' };
+          }
+          const hasActiveDeletionLease = Boolean(
+            existingForm.deletionProgress?.leaseId &&
+            existingForm.deletionProgress?.leaseExpiresAt &&
+            new Date(existingForm.deletionProgress.leaseExpiresAt) >= now
+          );
+          if (
+            ['deleting', 'delete_failed'].includes(existingForm.status) ||
+            hasActiveDeletionLease
+          ) {
+            return { success: false, statusCode: 409, message: 'Form is currently being deleted' };
+          }
+          return {
+            success: false,
+            statusCode: 403,
+            message: 'This form is not accepting responses'
+          };
+        }
+
+        await SubmissionReservation.create(
+          [
+            {
+              formId,
+              leaseId,
+              fenceToken,
+              barrierGeneration: 0,
+              status: 'active',
+              expiresAt,
+              vacuumAt: null,
+              stagedKeys: [],
+              counterReleased: false,
+              submittedBy: options.submittedBy || 'anonymous',
+              createdAt: now,
+              updatedAt: now
+            }
+          ],
+          { session }
+        );
+
+        return {
+          success: true,
+          leaseId,
+          fenceToken,
+          barrierGeneration: 0,
+          expiresAt,
+          form: updatedForm
+        };
+      },
+      { partitionKey: String(formId) }
+    );
   }
 
   /**
@@ -149,57 +156,60 @@ export class SubmissionReservationManager {
    * @returns {Promise<boolean>} - true if lease renewed; false if revoked or expired
    */
   static async renew(leaseId, fenceToken, formId, ttlMs = SUBMISSION_LEASE_TTL_MS) {
-    return withRequiredTransaction(async (session) => {
-      const now = new Date();
-      const newExpiresAt = new Date(now.getTime() + ttlMs);
+    return withRequiredTransaction(
+      async (session) => {
+        const now = new Date();
+        const newExpiresAt = new Date(now.getTime() + ttlMs);
 
-      const existingReservation = await SubmissionReservation.findOne({
-        leaseId,
-        fenceToken,
-        status: 'active',
-        expiresAt: { $gt: now }
-      })
-        .select('formId')
-        .session(session)
-        .lean();
+        const existingReservation = await SubmissionReservation.findOne({
+          leaseId,
+          fenceToken,
+          status: 'active',
+          expiresAt: { $gt: now }
+        })
+          .select('formId')
+          .session(session)
+          .lean();
 
-      if (!existingReservation) {
-        return false;
-      }
-
-      const targetFormId = formId || existingReservation.formId;
-      if (targetFormId) {
-        const formValid = await Form.exists({
-          _id: targetFormId,
-          status: 'published',
-          ...buildNoActiveDeletionLeaseFilter(now)
-        }).session(session);
-
-        if (!formValid) {
+        if (!existingReservation) {
           return false;
         }
-      }
 
-      const updated = await SubmissionReservation.findOneAndUpdate(
-        { leaseId, fenceToken, status: 'active', expiresAt: { $gt: now } },
-        { $set: { expiresAt: newExpiresAt, updatedAt: now } },
-        { session, new: true }
-      );
+        const targetFormId = formId || existingReservation.formId;
+        if (targetFormId) {
+          const formValid = await Form.exists({
+            _id: targetFormId,
+            status: 'published',
+            ...buildNoActiveDeletionLeaseFilter(now)
+          }).session(session);
 
-      if (!updated) {
-        return false;
-      }
+          if (!formValid) {
+            return false;
+          }
+        }
 
-      if (targetFormId) {
-        await Form.updateOne(
-          { _id: targetFormId, status: 'published' },
-          { $max: { activeSubmissionsExpiresAt: newExpiresAt } },
-          { session }
+        const updated = await SubmissionReservation.findOneAndUpdate(
+          { leaseId, fenceToken, status: 'active', expiresAt: { $gt: now } },
+          { $set: { expiresAt: newExpiresAt, updatedAt: now } },
+          { session, new: true }
         );
-      }
 
-      return true;
-    }, { partitionKey: String(formId || leaseId) });
+        if (!updated) {
+          return false;
+        }
+
+        if (targetFormId) {
+          await Form.updateOne(
+            { _id: targetFormId, status: 'published' },
+            { $max: { activeSubmissionsExpiresAt: newExpiresAt } },
+            { session }
+          );
+        }
+
+        return true;
+      },
+      { partitionKey: String(formId || leaseId) }
+    );
   }
 
   /**
@@ -863,114 +873,261 @@ export class SubmissionReservationManager {
 
       for (const doc of expiredDocs) {
         if (signal?.aborted || (await shouldPauseWorker())) break;
-      try {
-        const form = await Form.findById(doc.formId)
-          .select('status deletionProgress.leaseExpiresAt')
-          .lean();
-        if (
-          form?.status === 'deleting' &&
-          form?.deletionProgress?.leaseExpiresAt &&
-          new Date(form.deletionProgress.leaseExpiresAt) > now
-        ) {
-          continue;
-        }
+        try {
+          const form = await Form.findById(doc.formId)
+            .select('status deletionProgress.leaseExpiresAt')
+            .lean();
+          if (
+            form?.status === 'deleting' &&
+            form?.deletionProgress?.leaseExpiresAt &&
+            new Date(form.deletionProgress.leaseExpiresAt) > now
+          ) {
+            continue;
+          }
 
-        const prev = await SubmissionReservation.findOneAndUpdate(
-          {
-            _id: doc._id,
-            status: { $in: ['active', 'committing'] },
-            expiresAt: { $lte: staleCutoff },
-            $or: [{ quarantinedUntil: null }, { quarantinedUntil: { $lte: now } }]
-          },
-          {
-            $set: {
-              status: 'abandoned',
-              counterReleased: true,
-              vacuumAt: null,
-              updatedAt: new Date()
+          const prev = await SubmissionReservation.findOneAndUpdate(
+            {
+              _id: doc._id,
+              status: { $in: ['active', 'committing'] },
+              expiresAt: { $lte: staleCutoff },
+              $or: [{ quarantinedUntil: null }, { quarantinedUntil: { $lte: now } }]
             },
-            $inc: {
-              barrierGeneration: 1
-            }
-          },
-          { new: false }
-        ).lean();
+            {
+              $set: {
+                status: 'abandoned',
+                counterReleased: true,
+                vacuumAt: null,
+                updatedAt: new Date()
+              },
+              $inc: {
+                barrierGeneration: 1
+              }
+            },
+            { new: false }
+          ).lean();
 
-        if (prev) {
-          summary.sweptExpired += 1;
-          if (!prev.counterReleased && form && form.status !== 'deleting') {
-            await Form.updateOne(
-              { _id: prev.formId, status: { $ne: 'deleting' }, activeSubmissions: { $gt: 0 } },
-              { $inc: { activeSubmissions: -1 } }
-            );
+          if (prev) {
+            summary.sweptExpired += 1;
+            if (!prev.counterReleased && form && form.status !== 'deleting') {
+              await Form.updateOne(
+                { _id: prev.formId, status: { $ne: 'deleting' }, activeSubmissions: { $gt: 0 } },
+                { $inc: { activeSubmissions: -1 } }
+              );
+            }
           }
+        } catch (err) {
+          logger.warn('reservation.sweep_expired_failed', {
+            reservationId: doc._id,
+            error: err.message
+          });
         }
-      } catch (err) {
-        logger.warn('reservation.sweep_expired_failed', {
-          reservationId: doc._id,
-          error: err.message
-        });
       }
-    }
 
-    if (signal?.aborted || (await shouldPauseWorker())) {
-      return summary;
-    }
+      if (signal?.aborted || (await shouldPauseWorker())) {
+        return summary;
+      }
 
-    // 2. Clean up abandoned reservations with durable quarantine and affirmative canonical sweeps
-    const abandonedDocs = await SubmissionReservation.find({
-      status: 'abandoned',
-      $or: [{ quarantinedUntil: null }, { quarantinedUntil: { $lte: now } }]
-    })
-      .sort({ quarantinedUntil: 1, createdAt: 1 })
-      .limit(batchSize)
-      .lean();
+      // 2. Clean up abandoned reservations with durable quarantine and affirmative canonical sweeps
+      const abandonedDocs = await SubmissionReservation.find({
+        status: 'abandoned',
+        $or: [{ quarantinedUntil: null }, { quarantinedUntil: { $lte: now } }]
+      })
+        .sort({ quarantinedUntil: 1, createdAt: 1 })
+        .limit(batchSize)
+        .lean();
 
-    for (const doc of abandonedDocs) {
-      if (signal?.aborted || (await shouldPauseWorker())) break;
-      try {
-        let promotedKeys = Array.isArray(doc.promotedKeys) ? doc.promotedKeys : [];
+      for (const doc of abandonedDocs) {
+        if (signal?.aborted || (await shouldPauseWorker())) break;
+        try {
+          let promotedKeys = Array.isArray(doc.promotedKeys) ? doc.promotedKeys : [];
 
-        // Safety Barrier 1: Per-key check if canonical promoted keys belong to a committed Response
-        if (promotedKeys.length > 0 && doc.formId) {
-          const uncommittedKeys = [];
-          for (const key of promotedKeys) {
-            const isCommitted = await Response.exists({
-              formId: doc.formId,
-              'answers.value.key': key,
-              commitStatus: 'committed'
-            }).setOptions({ readPreference: 'primary', readConcern: { level: 'majority' } });
-            if (!isCommitted) {
-              uncommittedKeys.push(key);
+          // Safety Barrier 1: Per-key check if canonical promoted keys belong to a committed Response
+          if (promotedKeys.length > 0 && doc.formId) {
+            const uncommittedKeys = [];
+            for (const key of promotedKeys) {
+              const isCommitted = await Response.exists({
+                formId: doc.formId,
+                'answers.value.key': key,
+                commitStatus: 'committed'
+              }).setOptions({ readPreference: 'primary', readConcern: { level: 'majority' } });
+              if (!isCommitted) {
+                uncommittedKeys.push(key);
+              }
+            }
+
+            if (uncommittedKeys.length < promotedKeys.length) {
+              await SubmissionReservation.updateOne(
+                { _id: doc._id },
+                { $set: { promotedKeys: uncommittedKeys, updatedAt: new Date() } }
+              );
+              promotedKeys = uncommittedKeys;
+            }
+
+            if (promotedKeys.length === 0) {
+              // All canonical keys belong to committed Responses! Never delete them from S3.
+              const stagingKeys = doc.stagedKeys || [];
+              if (stagingKeys.length === 0) {
+                await SubmissionReservation.deleteOne({ _id: doc._id });
+                summary.purgedAbandoned += 1;
+                continue;
+              }
             }
           }
 
-          if (uncommittedKeys.length < promotedKeys.length) {
-            await SubmissionReservation.updateOne(
-              { _id: doc._id },
-              { $set: { promotedKeys: uncommittedKeys, updatedAt: new Date() } }
-            );
-            promotedKeys = uncommittedKeys;
-          }
+          // Safety Barrier 2: Quarantine window for unresolved canonical promoted keys
+          if (promotedKeys.length > 0) {
+            if (!doc.quarantinedUntil) {
+              // First sweeper pass on this abandoned promotion:
+              // Purge staging keys immediately (source can be deleted).
+              const failedStaged = [];
+              for (const key of doc.stagedKeys || []) {
+                if (signal?.aborted) {
+                  failedStaged.push(key);
+                  continue;
+                }
+                try {
+                  await storageService.deleteFile(key);
+                } catch (s3Err) {
+                  logger.warn('reservation.sweep_staged_s3_failed', {
+                    key,
+                    reservationId: doc._id,
+                    error: s3Err.message
+                  });
+                  failedStaged.push(key);
+                }
+              }
 
-          if (promotedKeys.length === 0) {
-            // All canonical keys belong to committed Responses! Never delete them from S3.
-            const stagingKeys = doc.stagedKeys || [];
-            if (stagingKeys.length === 0) {
-              await SubmissionReservation.deleteOne({ _id: doc._id });
-              summary.purgedAbandoned += 1;
+              // Arm quarantine window so any in-flight S3 copy can complete or time out.
+              const quarantinedUntil = new Date(now.getTime() + quarantineMs);
+              await SubmissionReservation.updateOne(
+                { _id: doc._id, status: 'abandoned' },
+                {
+                  $set: {
+                    stagedKeys: failedStaged,
+                    quarantinedUntil,
+                    promotionStatus: 'abandoned',
+                    reconciliationState: 'idle',
+                    reconciliationPasses: 0,
+                    vacuumAt: null,
+                    counterReleased: true,
+                    updatedAt: new Date()
+                  }
+                }
+              );
+              // Do NOT delete the document!
               continue;
             }
-          }
-        }
 
-        // Safety Barrier 2: Quarantine window for unresolved canonical promoted keys
-        if (promotedKeys.length > 0) {
-          if (!doc.quarantinedUntil) {
-            // First sweeper pass on this abandoned promotion:
-            // Purge staging keys immediately (source can be deleted).
+            if (new Date(doc.quarantinedUntil) > now) {
+              // Still in quarantine window; in-flight S3 copy may still be processing.
+              // Do NOT delete the document!
+              continue;
+            }
+
+            // Quarantine has expired (quarantinedUntil <= now).
+            // CAS claim to ensure single recovery worker executes affirmative sweep:
+            const epochMatcher = doc.promotionEpoch
+              ? doc.promotionEpoch
+              : { $in: [0, null, undefined] };
+            const claimed = await SubmissionReservation.findOneAndUpdate(
+              {
+                _id: doc._id,
+                status: 'abandoned',
+                promotionEpoch: epochMatcher,
+                quarantinedUntil: { $lte: now }
+              },
+              {
+                $set: {
+                  promotionLeaseId: crypto.randomUUID(),
+                  promotionLeaseExpiresAt: new Date(now.getTime() + 30000),
+                  quarantinedUntil: new Date(now.getTime() + 30000),
+                  updatedAt: new Date()
+                },
+                $inc: { promotionEpoch: 1 }
+              },
+              { new: true }
+            ).lean();
+
+            if (!claimed) {
+              // Claimed by another worker or state changed; skip
+              continue;
+            }
+
+            // Affirmative post-quarantine sweep of canonical promoted keys
+            const uncommittedPromoted = [];
+            for (const key of claimed.promotedKeys || []) {
+              if (signal?.aborted) {
+                uncommittedPromoted.push(key);
+                continue;
+              }
+              // Per-key safety barrier: never delete a committed response object
+              const isCommitted = await Response.exists({
+                formId: claimed.formId,
+                'answers.value.key': key,
+                commitStatus: 'committed'
+              }).setOptions({ readPreference: 'primary', readConcern: { level: 'majority' } });
+              if (!isCommitted) {
+                uncommittedPromoted.push(key);
+              }
+            }
+
+            // If ALL canonical keys belong to committed Responses, safely delete document!
+            if (uncommittedPromoted.length === 0) {
+              const failedStagedOnly = [];
+              for (const key of claimed.stagedKeys || []) {
+                try {
+                  await storageService.deleteFile(key);
+                } catch (s3Err) {
+                  failedStagedOnly.push(key);
+                }
+              }
+              if (failedStagedOnly.length === 0) {
+                const delRes = await SubmissionReservation.deleteOne({
+                  _id: claimed._id,
+                  promotionEpoch: claimed.promotionEpoch
+                });
+                if (delRes.deletedCount > 0) {
+                  summary.purgedAbandoned += 1;
+                }
+              } else {
+                await SubmissionReservation.updateOne(
+                  { _id: claimed._id, promotionEpoch: claimed.promotionEpoch },
+                  {
+                    $set: {
+                      promotedKeys: [],
+                      stagedKeys: failedStagedOnly,
+                      promotionStatus: 'none',
+                      quarantinedUntil: null,
+                      vacuumAt: null,
+                      updatedAt: new Date()
+                    }
+                  }
+                );
+              }
+              continue;
+            }
+
+            const failedPromoted = [];
+            for (const key of uncommittedPromoted) {
+              if (signal?.aborted) {
+                failedPromoted.push(key);
+                continue;
+              }
+              try {
+                await storageService.deleteFile(key);
+              } catch (s3Err) {
+                logger.warn('reservation.sweep_promoted_s3_failed', {
+                  key,
+                  reservationId: doc._id,
+                  error: s3Err.message
+                });
+                failedPromoted.push(key);
+              }
+            }
+
+            // Also purge any remaining staging keys
             const failedStaged = [];
-            for (const key of doc.stagedKeys || []) {
+            for (const key of claimed.stagedKeys || []) {
               if (signal?.aborted) {
                 failedStaged.push(key);
                 continue;
@@ -987,108 +1144,58 @@ export class SubmissionReservationManager {
               }
             }
 
-            // Arm quarantine window so any in-flight S3 copy can complete or time out.
-            const quarantinedUntil = new Date(now.getTime() + quarantineMs);
-            await SubmissionReservation.updateOne(
-              { _id: doc._id, status: 'abandoned' },
-              {
-                $set: {
-                  stagedKeys: failedStaged,
-                  quarantinedUntil,
-                  promotionStatus: 'abandoned',
-                  reconciliationState: 'idle',
-                  reconciliationPasses: 0,
-                  vacuumAt: null,
-                  counterReleased: true,
-                  updatedAt: new Date()
+            if (failedPromoted.length === 0 && failedStaged.length === 0) {
+              // RETAIN THE CLEANUP TOMBSTONE ON LIVE FORMS:
+              // S3 DeleteObject returning 204 or key not found does NOT prove an admitted
+              // CopyObject cannot still complete. Retain durable cleanup tombstone for periodic
+              // affirmative reconciliation until form deletion or response commitment.
+              const reconcileIntervalMs =
+                options.reconcileIntervalMs !== undefined
+                  ? options.reconcileIntervalMs
+                  : quarantineMs === 0
+                    ? 0
+                    : 300000;
+              const nextQuarantinedUntil = new Date(now.getTime() + reconcileIntervalMs);
+              const nextPass = (claimed.reconciliationPasses || 0) + 1;
+
+              const updateRes = await SubmissionReservation.updateOne(
+                { _id: claimed._id, promotionEpoch: claimed.promotionEpoch },
+                {
+                  $set: {
+                    status: 'abandoned',
+                    promotionStatus: 'tombstone',
+                    reconciliationState: 'reconciled',
+                    reconciliationPasses: nextPass,
+                    lastReconciledAt: now,
+                    quarantinedUntil: nextQuarantinedUntil,
+                    stagedKeys: [],
+                    promotedKeys: uncommittedPromoted,
+                    promotionLeaseId: null,
+                    promotionLeaseExpiresAt: null,
+                    vacuumAt: null, // STRICTLY IMMUNE TO TTL
+                    counterReleased: true,
+                    updatedAt: now
+                  }
                 }
-              }
-            );
-            // Do NOT delete the document!
-            continue;
-          }
-
-          if (new Date(doc.quarantinedUntil) > now) {
-            // Still in quarantine window; in-flight S3 copy may still be processing.
-            // Do NOT delete the document!
-            continue;
-          }
-
-          // Quarantine has expired (quarantinedUntil <= now).
-          // CAS claim to ensure single recovery worker executes affirmative sweep:
-          const epochMatcher = doc.promotionEpoch
-            ? doc.promotionEpoch
-            : { $in: [0, null, undefined] };
-          const claimed = await SubmissionReservation.findOneAndUpdate(
-            {
-              _id: doc._id,
-              status: 'abandoned',
-              promotionEpoch: epochMatcher,
-              quarantinedUntil: { $lte: now }
-            },
-            {
-              $set: {
-                promotionLeaseId: crypto.randomUUID(),
-                promotionLeaseExpiresAt: new Date(now.getTime() + 30000),
-                quarantinedUntil: new Date(now.getTime() + 30000),
-                updatedAt: new Date()
-              },
-              $inc: { promotionEpoch: 1 }
-            },
-            { new: true }
-          ).lean();
-
-          if (!claimed) {
-            // Claimed by another worker or state changed; skip
-            continue;
-          }
-
-          // Affirmative post-quarantine sweep of canonical promoted keys
-          const uncommittedPromoted = [];
-          for (const key of claimed.promotedKeys || []) {
-            if (signal?.aborted) {
-              uncommittedPromoted.push(key);
-              continue;
-            }
-            // Per-key safety barrier: never delete a committed response object
-            const isCommitted = await Response.exists({
-              formId: claimed.formId,
-              'answers.value.key': key,
-              commitStatus: 'committed'
-            }).setOptions({ readPreference: 'primary', readConcern: { level: 'majority' } });
-            if (!isCommitted) {
-              uncommittedPromoted.push(key);
-            }
-          }
-
-          // If ALL canonical keys belong to committed Responses, safely delete document!
-          if (uncommittedPromoted.length === 0) {
-            const failedStagedOnly = [];
-            for (const key of claimed.stagedKeys || []) {
-              try {
-                await storageService.deleteFile(key);
-              } catch (s3Err) {
-                failedStagedOnly.push(key);
-              }
-            }
-            if (failedStagedOnly.length === 0) {
-              const delRes = await SubmissionReservation.deleteOne({
-                _id: claimed._id,
-                promotionEpoch: claimed.promotionEpoch
-              });
-              if (delRes.deletedCount > 0) {
-                summary.purgedAbandoned += 1;
+              );
+              if (updateRes.matchedCount > 0) {
+                summary.reconciledTombstones = (summary.reconciledTombstones || 0) + 1;
               }
             } else {
+              summary.failedKeysCount += failedPromoted.length + failedStaged.length;
               await SubmissionReservation.updateOne(
                 { _id: claimed._id, promotionEpoch: claimed.promotionEpoch },
                 {
                   $set: {
-                    promotedKeys: [],
-                    stagedKeys: failedStagedOnly,
-                    promotionStatus: 'none',
-                    quarantinedUntil: null,
+                    promotedKeys: failedPromoted,
+                    stagedKeys: failedStaged,
+                    promotionStatus: 'failed',
+                    reconciliationState: 'failed',
+                    quarantinedUntil: new Date(now.getTime() + (quarantineMs === 0 ? 0 : 10000)),
+                    promotionLeaseId: null,
+                    promotionLeaseExpiresAt: null,
                     vacuumAt: null,
+                    counterReleased: true,
                     updatedAt: new Date()
                   }
                 }
@@ -1097,93 +1204,37 @@ export class SubmissionReservationManager {
             continue;
           }
 
-          const failedPromoted = [];
-          for (const key of uncommittedPromoted) {
+          // Staging-only cleanup (no promotedKeys)
+          const keysToClean = doc.stagedKeys || [];
+          const failedKeys = [];
+          for (const key of keysToClean) {
             if (signal?.aborted) {
-              failedPromoted.push(key);
+              failedKeys.push(key);
               continue;
             }
             try {
               await storageService.deleteFile(key);
             } catch (s3Err) {
-              logger.warn('reservation.sweep_promoted_s3_failed', {
+              logger.warn('reservation.sweep_abandoned_s3_failed', {
                 key,
                 reservationId: doc._id,
                 error: s3Err.message
               });
-              failedPromoted.push(key);
+              failedKeys.push(key);
             }
           }
 
-          // Also purge any remaining staging keys
-          const failedStaged = [];
-          for (const key of claimed.stagedKeys || []) {
-            if (signal?.aborted) {
-              failedStaged.push(key);
-              continue;
-            }
-            try {
-              await storageService.deleteFile(key);
-            } catch (s3Err) {
-              logger.warn('reservation.sweep_staged_s3_failed', {
-                key,
-                reservationId: doc._id,
-                error: s3Err.message
-              });
-              failedStaged.push(key);
-            }
-          }
-
-          if (failedPromoted.length === 0 && failedStaged.length === 0) {
-            // RETAIN THE CLEANUP TOMBSTONE ON LIVE FORMS:
-            // S3 DeleteObject returning 204 or key not found does NOT prove an admitted
-            // CopyObject cannot still complete. Retain durable cleanup tombstone for periodic
-            // affirmative reconciliation until form deletion or response commitment.
-            const reconcileIntervalMs =
-              options.reconcileIntervalMs !== undefined
-                ? options.reconcileIntervalMs
-                : quarantineMs === 0
-                  ? 0
-                  : 300000;
-            const nextQuarantinedUntil = new Date(now.getTime() + reconcileIntervalMs);
-            const nextPass = (claimed.reconciliationPasses || 0) + 1;
-
-            const updateRes = await SubmissionReservation.updateOne(
-              { _id: claimed._id, promotionEpoch: claimed.promotionEpoch },
-              {
-                $set: {
-                  status: 'abandoned',
-                  promotionStatus: 'tombstone',
-                  reconciliationState: 'reconciled',
-                  reconciliationPasses: nextPass,
-                  lastReconciledAt: now,
-                  quarantinedUntil: nextQuarantinedUntil,
-                  stagedKeys: [],
-                  promotedKeys: uncommittedPromoted,
-                  promotionLeaseId: null,
-                  promotionLeaseExpiresAt: null,
-                  vacuumAt: null, // STRICTLY IMMUNE TO TTL
-                  counterReleased: true,
-                  updatedAt: now
-                }
-              }
-            );
-            if (updateRes.matchedCount > 0) {
-              summary.reconciledTombstones = (summary.reconciledTombstones || 0) + 1;
-            }
+          if (failedKeys.length === 0) {
+            await SubmissionReservation.deleteOne({ _id: doc._id, status: 'abandoned' });
+            summary.purgedAbandoned += 1;
           } else {
-            summary.failedKeysCount += failedPromoted.length + failedStaged.length;
+            summary.failedKeysCount += failedKeys.length;
             await SubmissionReservation.updateOne(
-              { _id: claimed._id, promotionEpoch: claimed.promotionEpoch },
+              { _id: doc._id, status: 'abandoned' },
               {
                 $set: {
-                  promotedKeys: failedPromoted,
-                  stagedKeys: failedStaged,
-                  promotionStatus: 'failed',
-                  reconciliationState: 'failed',
-                  quarantinedUntil: new Date(now.getTime() + (quarantineMs === 0 ? 0 : 10000)),
-                  promotionLeaseId: null,
-                  promotionLeaseExpiresAt: null,
+                  stagedKeys: failedKeys,
+                  promotedKeys: [],
                   vacuumAt: null,
                   counterReleased: true,
                   updatedAt: new Date()
@@ -1191,56 +1242,15 @@ export class SubmissionReservationManager {
               }
             );
           }
-          continue;
+        } catch (err) {
+          logger.warn('reservation.sweep_abandoned_failed', {
+            reservationId: doc._id,
+            error: err.message
+          });
         }
-
-        // Staging-only cleanup (no promotedKeys)
-        const keysToClean = doc.stagedKeys || [];
-        const failedKeys = [];
-        for (const key of keysToClean) {
-          if (signal?.aborted) {
-            failedKeys.push(key);
-            continue;
-          }
-          try {
-            await storageService.deleteFile(key);
-          } catch (s3Err) {
-            logger.warn('reservation.sweep_abandoned_s3_failed', {
-              key,
-              reservationId: doc._id,
-              error: s3Err.message
-            });
-            failedKeys.push(key);
-          }
-        }
-
-        if (failedKeys.length === 0) {
-          await SubmissionReservation.deleteOne({ _id: doc._id, status: 'abandoned' });
-          summary.purgedAbandoned += 1;
-        } else {
-          summary.failedKeysCount += failedKeys.length;
-          await SubmissionReservation.updateOne(
-            { _id: doc._id, status: 'abandoned' },
-            {
-              $set: {
-                stagedKeys: failedKeys,
-                promotedKeys: [],
-                vacuumAt: null,
-                counterReleased: true,
-                updatedAt: new Date()
-              }
-            }
-          );
-        }
-      } catch (err) {
-        logger.warn('reservation.sweep_abandoned_failed', {
-          reservationId: doc._id,
-          error: err.message
-        });
       }
-    }
 
-    return summary;
+      return summary;
     });
   }
 
@@ -1266,200 +1276,201 @@ export class SubmissionReservationManager {
         }
 
         const now = new Date();
-    const leaseExpiresAt = new Date(now.getTime() + leaseTtlMs);
-    const workerLeaseToken = crypto.randomUUID();
+        const leaseExpiresAt = new Date(now.getTime() + leaseTtlMs);
+        const workerLeaseToken = crypto.randomUUID();
 
-    // 1. CAS Claim: Acquire worker lease on finalized reservation requiring staging cleanup
-    const claimQuery = {
-      leaseId,
-      status: 'finalized',
-      stagingCleanupStatus: { $in: ['pending', 'cleaning', 'failed'] },
-      $or: [{ stagingLeaseExpiresAt: null }, { stagingLeaseExpiresAt: { $lt: now } }]
-    };
-    if (formId) {
-      claimQuery.formId = formId;
-    }
-
-    const claimed = await SubmissionReservation.findOneAndUpdate(
-      claimQuery,
-      {
-        $set: {
-          stagingCleanupStatus: 'cleaning',
-          stagingLeaseId: workerLeaseToken,
-          cleanupLeaseId: workerLeaseToken,
-          stagingLeaseExpiresAt: leaseExpiresAt,
-          cleanupLeaseExpiresAt: leaseExpiresAt,
-          updatedAt: now
-        },
-        $inc: { stagingAttempts: 1, stagingEpoch: 1, cleanupEpoch: 1 }
-      },
-      { new: true }
-    );
-
-    if (!claimed) {
-      return { success: true, completed: false, reason: 'not_claimed' };
-    }
-
-    const keysToPurge = claimed.stagingKeysToPurge?.length
-      ? claimed.stagingKeysToPurge
-      : claimed.stagedKeys || [];
-
-    if (keysToPurge.length === 0) {
-      // Nothing to purge, mark completed and arm vacuumAt
-      await SubmissionReservation.updateOne(
-        {
-          _id: claimed._id,
-          stagingEpoch: claimed.stagingEpoch,
-          stagingLeaseId: workerLeaseToken
-        },
-        {
-          $set: {
-            stagingCleanupStatus: 'completed',
-            stagedKeys: [],
-            stagingKeysToPurge: [],
-            stagingLeaseId: null,
-            cleanupLeaseId: null,
-            stagingLeaseExpiresAt: null,
-            cleanupLeaseExpiresAt: null,
-            stagingLastError: null,
-            vacuumAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-            updatedAt: new Date()
-          }
+        // 1. CAS Claim: Acquire worker lease on finalized reservation requiring staging cleanup
+        const claimQuery = {
+          leaseId,
+          status: 'finalized',
+          stagingCleanupStatus: { $in: ['pending', 'cleaning', 'failed'] },
+          $or: [{ stagingLeaseExpiresAt: null }, { stagingLeaseExpiresAt: { $lt: now } }]
+        };
+        if (formId) {
+          claimQuery.formId = formId;
         }
-      );
-      return { success: true, completed: true, purgedCount: 0 };
-    }
 
-    // 2. Validate and purge each staging key from S3
-    const deletedKeys = [];
-    const failedKeys = [];
-    let lastError = null;
-
-    for (const key of keysToPurge) {
-      if (signal?.aborted || (await shouldPauseWorker())) {
-        failedKeys.push(key);
-        continue;
-      }
-
-      // STRICT SAFETY BARRIER: Under no circumstances delete a canonical response key!
-      const isSafe = isStrictStagingKey(key, claimed.formId?.toString(), claimed.leaseId);
-
-      if (!isSafe) {
-        logger.fatal('security.canonical_key_deletion_prevented', {
-          formId: claimed.formId,
-          leaseId: claimed.leaseId,
-          corruptedKey: key
-        });
-        continue;
-      }
-
-      try {
-        await storageService.deleteFile(key);
-        deletedKeys.push(key);
-      } catch (err) {
-        logger.warn('reservation.staging_cleanup_s3_failed', {
-          leaseId: claimed.leaseId,
-          key,
-          error: err.message
-        });
-        lastError = err;
-        failedKeys.push(key);
-      }
-    }
-
-    // 3. Update reservation status based on outcome
-    const postCleanupNow = new Date();
-
-    // Arm TTL vacuum on original PutObject staging journal records
-    if (deletedKeys.length > 0) {
-      try {
-        const StorageJournal = (await import('../models/storageJournal.js')).default;
-        const { STORAGE_OPERATION_TYPE, STORAGE_JOURNAL_STATUS } = await import('../models/storageJournal.js');
-        await StorageJournal.updateMany(
-          {
-            destinationKey: { $in: deletedKeys },
-            type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
-            status: STORAGE_JOURNAL_STATUS.CONFIRMED,
-            vacuumAt: null
-          },
+        const claimed = await SubmissionReservation.findOneAndUpdate(
+          claimQuery,
           {
             $set: {
-              vacuumAt: new Date(postCleanupNow.getTime() + 7 * 24 * 3600 * 1000),
-              updatedAt: postCleanupNow
+              stagingCleanupStatus: 'cleaning',
+              stagingLeaseId: workerLeaseToken,
+              cleanupLeaseId: workerLeaseToken,
+              stagingLeaseExpiresAt: leaseExpiresAt,
+              cleanupLeaseExpiresAt: leaseExpiresAt,
+              updatedAt: now
             },
-            $inc: { epoch: 1 }
-          }
+            $inc: { stagingAttempts: 1, stagingEpoch: 1, cleanupEpoch: 1 }
+          },
+          { new: true }
         );
-      } catch (jErr) {
-        logger.warn('storage.staging_journal_ttl_arm_failed', { error: jErr.message });
+
+        if (!claimed) {
+          return { success: true, completed: false, reason: 'not_claimed' };
+        }
+
+        const keysToPurge = claimed.stagingKeysToPurge?.length
+          ? claimed.stagingKeysToPurge
+          : claimed.stagedKeys || [];
+
+        if (keysToPurge.length === 0) {
+          // Nothing to purge, mark completed and arm vacuumAt
+          await SubmissionReservation.updateOne(
+            {
+              _id: claimed._id,
+              stagingEpoch: claimed.stagingEpoch,
+              stagingLeaseId: workerLeaseToken
+            },
+            {
+              $set: {
+                stagingCleanupStatus: 'completed',
+                stagedKeys: [],
+                stagingKeysToPurge: [],
+                stagingLeaseId: null,
+                cleanupLeaseId: null,
+                stagingLeaseExpiresAt: null,
+                cleanupLeaseExpiresAt: null,
+                stagingLastError: null,
+                vacuumAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                updatedAt: new Date()
+              }
+            }
+          );
+          return { success: true, completed: true, purgedCount: 0 };
+        }
+
+        // 2. Validate and purge each staging key from S3
+        const deletedKeys = [];
+        const failedKeys = [];
+        let lastError = null;
+
+        for (const key of keysToPurge) {
+          if (signal?.aborted || (await shouldPauseWorker())) {
+            failedKeys.push(key);
+            continue;
+          }
+
+          // STRICT SAFETY BARRIER: Under no circumstances delete a canonical response key!
+          const isSafe = isStrictStagingKey(key, claimed.formId?.toString(), claimed.leaseId);
+
+          if (!isSafe) {
+            logger.fatal('security.canonical_key_deletion_prevented', {
+              formId: claimed.formId,
+              leaseId: claimed.leaseId,
+              corruptedKey: key
+            });
+            continue;
+          }
+
+          try {
+            await storageService.deleteFile(key);
+            deletedKeys.push(key);
+          } catch (err) {
+            logger.warn('reservation.staging_cleanup_s3_failed', {
+              leaseId: claimed.leaseId,
+              key,
+              error: err.message
+            });
+            lastError = err;
+            failedKeys.push(key);
+          }
+        }
+
+        // 3. Update reservation status based on outcome
+        const postCleanupNow = new Date();
+
+        // Arm TTL vacuum on original PutObject staging journal records
+        if (deletedKeys.length > 0) {
+          try {
+            const StorageJournal = (await import('../models/storageJournal.js')).default;
+            const { STORAGE_OPERATION_TYPE, STORAGE_JOURNAL_STATUS } =
+              await import('../models/storageJournal.js');
+            await StorageJournal.updateMany(
+              {
+                destinationKey: { $in: deletedKeys },
+                type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+                status: STORAGE_JOURNAL_STATUS.CONFIRMED,
+                vacuumAt: null
+              },
+              {
+                $set: {
+                  vacuumAt: new Date(postCleanupNow.getTime() + 7 * 24 * 3600 * 1000),
+                  updatedAt: postCleanupNow
+                },
+                $inc: { epoch: 1 }
+              }
+            );
+          } catch (jErr) {
+            logger.warn('storage.staging_journal_ttl_arm_failed', { error: jErr.message });
+          }
+        }
+
+        if (failedKeys.length === 0) {
+          const updateRes = await SubmissionReservation.updateOne(
+            {
+              _id: claimed._id,
+              stagingEpoch: claimed.stagingEpoch,
+              stagingLeaseId: workerLeaseToken
+            },
+            {
+              $set: {
+                stagingCleanupStatus: 'completed',
+                stagedKeys: [],
+                stagingKeysToPurge: [],
+                stagingLeaseId: null,
+                cleanupLeaseId: null,
+                stagingLeaseExpiresAt: null,
+                cleanupLeaseExpiresAt: null,
+                stagingLastError: null,
+                vacuumAt: new Date(postCleanupNow.getTime() + 24 * 60 * 60 * 1000), // Arm 24h retention
+                updatedAt: postCleanupNow
+              }
+            }
+          );
+
+          return {
+            success: true,
+            completed: updateRes.modifiedCount > 0,
+            purgedCount: deletedKeys.length
+          };
+        } else {
+          await SubmissionReservation.updateOne(
+            {
+              _id: claimed._id,
+              stagingEpoch: claimed.stagingEpoch,
+              stagingLeaseId: workerLeaseToken
+            },
+            {
+              $set: {
+                stagingCleanupStatus: claimed.stagingAttempts >= 10 ? 'failed' : 'pending',
+                stagedKeys: failedKeys,
+                stagingKeysToPurge: failedKeys,
+                stagingLeaseId: null,
+                cleanupLeaseId: null,
+                stagingLeaseExpiresAt: null,
+                cleanupLeaseExpiresAt: null,
+                stagingLastError: lastError?.message || 'S3 delete failed',
+                vacuumAt: null, // IMMUNE TO TTL: preserve record until clean!
+                updatedAt: postCleanupNow
+              }
+            }
+          );
+
+          return {
+            success: false,
+            completed: false,
+            purgedCount: deletedKeys.length,
+            failedKeysCount: failedKeys.length
+          };
+        }
+      },
+      {
+        fallbackResult: { success: false, completed: false, reason: 'quiesced' },
+        signal: options.signal
       }
-    }
-
-    if (failedKeys.length === 0) {
-      const updateRes = await SubmissionReservation.updateOne(
-        {
-          _id: claimed._id,
-          stagingEpoch: claimed.stagingEpoch,
-          stagingLeaseId: workerLeaseToken
-        },
-        {
-          $set: {
-            stagingCleanupStatus: 'completed',
-            stagedKeys: [],
-            stagingKeysToPurge: [],
-            stagingLeaseId: null,
-            cleanupLeaseId: null,
-            stagingLeaseExpiresAt: null,
-            cleanupLeaseExpiresAt: null,
-            stagingLastError: null,
-            vacuumAt: new Date(postCleanupNow.getTime() + 24 * 60 * 60 * 1000), // Arm 24h retention
-            updatedAt: postCleanupNow
-          }
-        }
-      );
-
-      return {
-        success: true,
-        completed: updateRes.modifiedCount > 0,
-        purgedCount: deletedKeys.length
-      };
-    } else {
-      await SubmissionReservation.updateOne(
-        {
-          _id: claimed._id,
-          stagingEpoch: claimed.stagingEpoch,
-          stagingLeaseId: workerLeaseToken
-        },
-        {
-          $set: {
-            stagingCleanupStatus: claimed.stagingAttempts >= 10 ? 'failed' : 'pending',
-            stagedKeys: failedKeys,
-            stagingKeysToPurge: failedKeys,
-            stagingLeaseId: null,
-            cleanupLeaseId: null,
-            stagingLeaseExpiresAt: null,
-            cleanupLeaseExpiresAt: null,
-            stagingLastError: lastError?.message || 'S3 delete failed',
-            vacuumAt: null, // IMMUNE TO TTL: preserve record until clean!
-            updatedAt: postCleanupNow
-          }
-        }
-      );
-
-      return {
-        success: false,
-        completed: false,
-        purgedCount: deletedKeys.length,
-        failedKeysCount: failedKeys.length
-      };
-    }
-  },
-  {
-    fallbackResult: { success: false, completed: false, reason: 'quiesced' },
-    signal: options.signal
+    );
   }
-);
-}
 
   /**
    * Alias for performStagingCleanup.
@@ -1486,34 +1497,34 @@ export class SubmissionReservationManager {
       }
 
       const now = new Date();
-    const pendingJobs = await SubmissionReservation.find({
-      status: 'finalized',
-      stagingCleanupStatus: { $in: ['pending', 'cleaning', 'failed'] },
-      $or: [{ stagingLeaseExpiresAt: null }, { stagingLeaseExpiresAt: { $lt: now } }]
-    })
-      .limit(batchSize)
-      .lean();
+      const pendingJobs = await SubmissionReservation.find({
+        status: 'finalized',
+        stagingCleanupStatus: { $in: ['pending', 'cleaning', 'failed'] },
+        $or: [{ stagingLeaseExpiresAt: null }, { stagingLeaseExpiresAt: { $lt: now } }]
+      })
+        .limit(batchSize)
+        .lean();
 
-    for (const job of pendingJobs) {
-      if (signal?.aborted || (await shouldPauseWorker())) break;
-      try {
-        const res = await this.performStagingCleanup(job.leaseId, job.formId, { signal });
-        if (res.completed) {
-          summary.completedCount += 1;
-          summary.purgedCount += res.purgedCount || 0;
-        } else if (res.failedKeysCount > 0) {
+      for (const job of pendingJobs) {
+        if (signal?.aborted || (await shouldPauseWorker())) break;
+        try {
+          const res = await this.performStagingCleanup(job.leaseId, job.formId, { signal });
+          if (res.completed) {
+            summary.completedCount += 1;
+            summary.purgedCount += res.purgedCount || 0;
+          } else if (res.failedKeysCount > 0) {
+            summary.failedCount += 1;
+          }
+        } catch (err) {
           summary.failedCount += 1;
+          logger.warn('reservation.sweep_staging_cleanup_failed', {
+            leaseId: job.leaseId,
+            error: err.message
+          });
         }
-      } catch (err) {
-        summary.failedCount += 1;
-        logger.warn('reservation.sweep_staging_cleanup_failed', {
-          leaseId: job.leaseId,
-          error: err.message
-        });
       }
-    }
 
-    return summary;
+      return summary;
     });
   }
 

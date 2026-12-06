@@ -62,7 +62,10 @@ describe('Suite 6: Ledger Atomicity (ledgerAtomicity)', () => {
     });
 
     await instanceLeaseService.ensureInstanceSingletonExists();
-    await instanceLeaseService.acquireInstanceLease({ instanceId: 'inst-suite-6', skipHeartbeat: true });
+    await instanceLeaseService.acquireInstanceLease({
+      instanceId: 'inst-suite-6',
+      skipHeartbeat: true
+    });
   });
 
   it('6.1: 6-way session atomicity rolls back all mutations on aborted publication transaction', async () => {
@@ -108,49 +111,51 @@ describe('Suite 6: Ledger Atomicity (ledgerAtomicity)', () => {
 
     let transactionAborted = false;
     try {
-      await withRequiredTransaction(async (session) => {
-        // 1. Form OCC update
-        await Form.updateOne(
-          { _id: form._id },
-          { $inc: { lifecycleVersion: 1 } },
-          { session }
-        );
+      await withRequiredTransaction(
+        async (session) => {
+          // 1. Form OCC update
+          await Form.updateOne({ _id: form._id }, { $inc: { lifecycleVersion: 1 } }, { session });
 
-        // 2. Reservation pre-commit
-        await SubmissionReservationManager.markCommitting(leaseId, fenceToken, session);
+          // 2. Reservation pre-commit
+          await SubmissionReservationManager.markCommitting(leaseId, fenceToken, session);
 
-        // 3. Response insert
-        await Response.create([
-          {
-            _id: responseId,
+          // 3. Response insert
+          await Response.create(
+            [
+              {
+                _id: responseId,
+                formId: form._id,
+                answers: [],
+                payloadHash: 'hash-atomicity',
+                reservationLeaseId: leaseId,
+                commitStatus: 'committed'
+              }
+            ],
+            { session }
+          );
+
+          // 4. Reservation finalize
+          await SubmissionReservationManager.finalize(leaseId, fenceToken, session, form._id);
+
+          // 5. StorageJournal transition to COMMITTED
+          await StorageJournal.commitInTransaction([destinationKey], {
+            responseId,
             formId: form._id,
-            answers: [],
-            payloadHash: 'hash-atomicity',
-            reservationLeaseId: leaseId,
-            commitStatus: 'committed'
-          }
-        ], { session });
+            session
+          });
 
-        // 4. Reservation finalize
-        await SubmissionReservationManager.finalize(leaseId, fenceToken, session, form._id);
+          // 6. Slot fence mutation
+          await InstanceLeaseSlot.updateOne(
+            { _id: slotId },
+            { $inc: { fenceEpoch: 1 } },
+            { session }
+          );
 
-        // 5. StorageJournal transition to COMMITTED
-        await StorageJournal.commitInTransaction([destinationKey], {
-          responseId,
-          formId: form._id,
-          session
-        });
-
-        // 6. Slot fence mutation
-        await InstanceLeaseSlot.updateOne(
-          { _id: slotId },
-          { $inc: { fenceEpoch: 1 } },
-          { session }
-        );
-
-        // Simulate catastrophic abort right before commit
-        throw new Error('SIMULATED_ABORT_AFTER_6_WRITES');
-      }, { partitionKey: String(form._id) });
+          // Simulate catastrophic abort right before commit
+          throw new Error('SIMULATED_ABORT_AFTER_6_WRITES');
+        },
+        { partitionKey: String(form._id) }
+      );
     } catch (err) {
       if (err.message === 'SIMULATED_ABORT_AFTER_6_WRITES') {
         transactionAborted = true;
@@ -194,13 +199,16 @@ describe('Suite 6: Ledger Atomicity (ledgerAtomicity)', () => {
       vacuumAt: null
     });
 
-    await withRequiredTransaction(async (session) => {
-      await StorageJournal.commitInTransaction([destinationKey], {
-        responseId,
-        formId,
-        session
-      });
-    }, { partitionKey: String(formId) });
+    await withRequiredTransaction(
+      async (session) => {
+        await StorageJournal.commitInTransaction([destinationKey], {
+          responseId,
+          formId,
+          session
+        });
+      },
+      { partitionKey: String(formId) }
+    );
 
     const updated = await StorageJournal.findById(journal._id).lean();
     expect(updated.status).toBe(STORAGE_JOURNAL_STATUS.COMMITTED);

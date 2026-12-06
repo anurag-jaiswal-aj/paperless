@@ -66,7 +66,8 @@ export const getInFlightMutationCount = () => inFlightMutationCount;
  * Returns the count of active in-flight HTTP requests (excluding standalone operations).
  * @returns {number}
  */
-export const getInFlightHttpMutationCount = () => Math.max(0, inFlightMutationCount - standaloneOperationCount);
+export const getInFlightHttpMutationCount = () =>
+  Math.max(0, inFlightMutationCount - standaloneOperationCount);
 
 /**
  * Returns the current count of active tracked business operations.
@@ -126,7 +127,10 @@ export const getOperationalAccountingSnapshot = () => ({
   activeStorageOperations: activeStorageOperations.size,
   activeOperations: activeOperationPromises.size,
   unresolvedOperations: unresolvedOperationsMap.size,
-  isDrained: inFlightMutationCount === 0 && activeOperationPromises.size === 0 && unresolvedOperationsMap.size === 0
+  isDrained:
+    inFlightMutationCount === 0 &&
+    activeOperationPromises.size === 0 &&
+    unresolvedOperationsMap.size === 0
 });
 
 /**
@@ -245,9 +249,7 @@ export const trackMutationOperation = (promiseOrAsyncFn, options = {}) => {
     checkAndEmitDrain();
   };
 
-  promise
-    .finally(cleanup)
-    .catch(() => {});
+  promise.finally(cleanup).catch(() => {});
 
   return promise;
 };
@@ -521,12 +523,18 @@ export const isQuiescenceActive = async () => {
       if (typeof service.getLeaseStatus === 'function') {
         const lease = await service.getLeaseStatus();
         const status = lease?.status;
-        return (status === 'DRAINING' || status === 'QUIESCED' || status === 'RECOVERY_REQUIRED') && !lease?.isExpired;
+        return (
+          (status === 'DRAINING' || status === 'QUIESCED' || status === 'RECOVERY_REQUIRED') &&
+          !lease?.isExpired
+        );
       }
       if (typeof service.getStatus === 'function') {
         const lease = await service.getStatus();
         const status = lease?.status;
-        return (status === 'DRAINING' || status === 'QUIESCED' || status === 'RECOVERY_REQUIRED') && !lease?.isExpired;
+        return (
+          (status === 'DRAINING' || status === 'QUIESCED' || status === 'RECOVERY_REQUIRED') &&
+          !lease?.isExpired
+        );
       }
     }
   }
@@ -584,13 +592,13 @@ export const quiescenceGate = async (req, res, next) => {
       const code = isShutdown
         ? 'SERVER_SHUTTING_DOWN'
         : isRecovery
-        ? 'RECOVERY_REQUIRED'
-        : 'BACKUP_QUIESCENCE_ACTIVE';
+          ? 'RECOVERY_REQUIRED'
+          : 'BACKUP_QUIESCENCE_ACTIVE';
       const errorMessage = isShutdown
         ? 'Service temporarily unavailable: server is shutting down.'
         : isRecovery
-        ? 'Service temporarily unavailable: system is in recovery required state.'
-        : 'System is undergoing scheduled maintenance/backup';
+          ? 'Service temporarily unavailable: system is in recovery required state.'
+          : 'System is undergoing scheduled maintenance/backup';
       logger.warn('Quiescence gate rejecting mutating request: admission is closed', {
         event: 'quiescence.admission_closed',
         method,
@@ -608,11 +616,14 @@ export const quiescenceGate = async (req, res, next) => {
 
     // 3c. Single-instance deployment lease fencing check
     if (!isInstanceLeaseValid()) {
-      logger.warn('Quiescence gate rejecting mutating request: instance deployment lease is invalid or fenced', {
-        event: 'quiescence.instance_fenced',
-        method,
-        path: pathname
-      });
+      logger.warn(
+        'Quiescence gate rejecting mutating request: instance deployment lease is invalid or fenced',
+        {
+          event: 'quiescence.instance_fenced',
+          method,
+          path: pathname
+        }
+      );
       res.setHeader('Retry-After', '5');
       return res.status(503).json({
         error: 'Service temporarily unavailable: instance is fenced or undergoing failover.',
@@ -674,11 +685,14 @@ export const quiescenceGate = async (req, res, next) => {
 
     if (isRecoveryRequired) {
       closeMutationAdmission('RECOVERY_REQUIRED');
-      logger.warn('Quiescence gate rejecting mutating request: durable status is RECOVERY_REQUIRED', {
-        event: 'quiescence.durable_recovery_required',
-        method,
-        path: pathname
-      });
+      logger.warn(
+        'Quiescence gate rejecting mutating request: durable status is RECOVERY_REQUIRED',
+        {
+          event: 'quiescence.durable_recovery_required',
+          method,
+          path: pathname
+        }
+      );
       res.setHeader('Retry-After', '5');
       return res.status(503).json({
         success: false,
@@ -722,8 +736,7 @@ export const quiescenceGate = async (req, res, next) => {
 
     req.trackMutationOperation = (promiseOrAsyncFn) =>
       trackMutationOperation(promiseOrAsyncFn, { requestContext });
-    req.registerMutationScope = (asyncFn) =>
-      registerMutationScope(asyncFn, { requestContext });
+    req.registerMutationScope = (asyncFn) => registerMutationScope(asyncFn, { requestContext });
 
     const tryRelease = () => {
       if (requestContext.isReleased) return;

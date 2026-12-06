@@ -554,7 +554,12 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
   // Scenario 6: Multiple matching answers
   it('Scenario 6: Multiple matching answers - correctly aggregates multi-field submissions in single response', async () => {
     const form = await Form.create({ ownerId: owner._id, title: 'Form S6', status: 'published' });
-    const qText = await Question.create({ formId: form._id, type: 'short_text', label: 'Feedback', order: 0 });
+    const qText = await Question.create({
+      formId: form._id,
+      type: 'short_text',
+      label: 'Feedback',
+      order: 0
+    });
     const qChoice = await Question.create({
       formId: form._id,
       type: 'single_choice',
@@ -562,8 +567,18 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
       options: ['Pro', 'Free'],
       order: 1
     });
-    const qNum = await Question.create({ formId: form._id, type: 'number', label: 'NPS', order: 2 });
-    const qRate = await Question.create({ formId: form._id, type: 'rating', label: 'Stars', order: 3 });
+    const qNum = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'NPS',
+      order: 2
+    });
+    const qRate = await Question.create({
+      formId: form._id,
+      type: 'rating',
+      label: 'Stars',
+      order: 3
+    });
 
     await Response.create({
       formId: form._id,
@@ -594,7 +609,12 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
       options: ['Urgent', 'Normal'],
       order: 0
     });
-    const qNum = await Question.create({ formId: form._id, type: 'number', label: 'Score', order: 1 });
+    const qNum = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'Score',
+      order: 1
+    });
 
     await Response.create({
       formId: form._id,
@@ -659,18 +679,35 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
   // Scenario 9: Hidden questions
   it('Scenario 9: Hidden questions - preserves hidden questions in analytics array with 0 totalAnswers', async () => {
     const form = await Form.create({ ownerId: owner._id, title: 'Form S9', status: 'published' });
-    const qMain = await Question.create({ formId: form._id, type: 'short_text', label: 'Comment', order: 0 });
+    const qMain = await Question.create({
+      formId: form._id,
+      type: 'short_text',
+      label: 'Comment',
+      order: 0
+    });
     const qHidden = await Question.create({
       formId: form._id,
       type: 'rating',
       label: 'Admin Evaluation',
-      visibilityRule: { targetQuestionId: qMain._id, operator: 'equals', value: '__NEVER_TRIGGERED__' },
+      visibilityRule: {
+        targetQuestionId: qMain._id,
+        operator: 'equals',
+        value: '__NEVER_TRIGGERED__'
+      },
       order: 1
     });
 
     await Response.create([
-      { formId: form._id, answers: [{ questionId: qMain._id, value: 'Normal 1' }], createdAt: new Date() },
-      { formId: form._id, answers: [{ questionId: qMain._id, value: 'Normal 2' }], createdAt: new Date() }
+      {
+        formId: form._id,
+        answers: [{ questionId: qMain._id, value: 'Normal 1' }],
+        createdAt: new Date()
+      },
+      {
+        formId: form._id,
+        answers: [{ questionId: qMain._id, value: 'Normal 2' }],
+        createdAt: new Date()
+      }
     ]);
 
     const res = await assertPipelineEquivalence(form);
@@ -684,8 +721,18 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
   // Scenario 10: Answers with missing or null values
   it('Scenario 10: Answers with missing or null values - strictly filters out corrupted/empty values', async () => {
     const form = await Form.create({ ownerId: owner._id, title: 'Form S10', status: 'published' });
-    const qText = await Question.create({ formId: form._id, type: 'short_text', label: 'Text Q', order: 0 });
-    const qNum = await Question.create({ formId: form._id, type: 'number', label: 'Num Q', order: 1 });
+    const qText = await Question.create({
+      formId: form._id,
+      type: 'short_text',
+      label: 'Text Q',
+      order: 0
+    });
+    const qNum = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'Num Q',
+      order: 1
+    });
     const qChoice = await Question.create({
       formId: form._id,
       type: 'single_choice',
@@ -693,7 +740,12 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
       options: ['ValidOpt'],
       order: 2
     });
-    const qRate = await Question.create({ formId: form._id, type: 'rating', label: 'Rate Q', order: 3 });
+    const qRate = await Question.create({
+      formId: form._id,
+      type: 'rating',
+      label: 'Rate Q',
+      order: 3
+    });
 
     await Response.collection.insertMany([
       {
@@ -742,8 +794,18 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
   // Scenario 11: Different question types
   it('Scenario 11: Different question types - aggregates choice, number, rating, file, and text types', async () => {
     const form = await Form.create({ ownerId: owner._id, title: 'Form S11', status: 'published' });
-    const qShort = await Question.create({ formId: form._id, type: 'short_text', label: 'Short', order: 0 });
-    const qEmail = await Question.create({ formId: form._id, type: 'email', label: 'Email', order: 1 });
+    const qShort = await Question.create({
+      formId: form._id,
+      type: 'short_text',
+      label: 'Short',
+      order: 0
+    });
+    const qEmail = await Question.create({
+      formId: form._id,
+      type: 'email',
+      label: 'Email',
+      order: 1
+    });
     const qFile = await Question.create({ formId: form._id, type: 'file', label: 'CV', order: 2 });
     const qCheck = await Question.create({
       formId: form._id,
@@ -752,8 +814,18 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
       options: ['JS', 'Python', 'Go'],
       order: 3
     });
-    const qNum = await Question.create({ formId: form._id, type: 'number', label: 'Exp', order: 4 });
-    const qRate = await Question.create({ formId: form._id, type: 'rating', label: 'Level', order: 5 });
+    const qNum = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'Exp',
+      order: 4
+    });
+    const qRate = await Question.create({
+      formId: form._id,
+      type: 'rating',
+      label: 'Level',
+      order: 5
+    });
 
     await Response.create([
       {
@@ -807,9 +879,30 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
     const q2 = await Question.create({ formId: form._id, type: 'number', label: 'Age', order: 1 });
 
     await Response.create([
-      { formId: form._id, answers: [{ questionId: q1._id, value: 'NYC' }, { questionId: q2._id, value: 25 }], createdAt: new Date('2026-03-01T10:00:00.000Z') },
-      { formId: form._id, answers: [{ questionId: q1._id, value: 'London' }, { questionId: q2._id, value: 35 }], createdAt: new Date('2026-03-02T10:00:00.000Z') },
-      { formId: form._id, answers: [{ questionId: q1._id, value: 'NYC' }, { questionId: q2._id, value: 45 }], createdAt: new Date('2026-03-03T10:00:00.000Z') }
+      {
+        formId: form._id,
+        answers: [
+          { questionId: q1._id, value: 'NYC' },
+          { questionId: q2._id, value: 25 }
+        ],
+        createdAt: new Date('2026-03-01T10:00:00.000Z')
+      },
+      {
+        formId: form._id,
+        answers: [
+          { questionId: q1._id, value: 'London' },
+          { questionId: q2._id, value: 35 }
+        ],
+        createdAt: new Date('2026-03-02T10:00:00.000Z')
+      },
+      {
+        formId: form._id,
+        answers: [
+          { questionId: q1._id, value: 'NYC' },
+          { questionId: q2._id, value: 45 }
+        ],
+        createdAt: new Date('2026-03-03T10:00:00.000Z')
+      }
     ]);
 
     const res = await assertPipelineEquivalence(form);
@@ -822,12 +915,29 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
   // Scenario 13: Responses excluded by existing date filters
   it('Scenario 13: Responses excluded by existing date filters - limits analytics to specified range', async () => {
     const form = await Form.create({ ownerId: owner._id, title: 'Form S13', status: 'published' });
-    const q1 = await Question.create({ formId: form._id, type: 'number', label: 'Metric', order: 0 });
+    const q1 = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'Metric',
+      order: 0
+    });
 
     await Response.create([
-      { formId: form._id, answers: [{ questionId: q1._id, value: 100 }], createdAt: new Date('2026-01-01T10:00:00.000Z') },
-      { formId: form._id, answers: [{ questionId: q1._id, value: 200 }], createdAt: new Date('2026-02-01T10:00:00.000Z') },
-      { formId: form._id, answers: [{ questionId: q1._id, value: 300 }], createdAt: new Date('2026-03-01T10:00:00.000Z') }
+      {
+        formId: form._id,
+        answers: [{ questionId: q1._id, value: 100 }],
+        createdAt: new Date('2026-01-01T10:00:00.000Z')
+      },
+      {
+        formId: form._id,
+        answers: [{ questionId: q1._id, value: 200 }],
+        createdAt: new Date('2026-02-01T10:00:00.000Z')
+      },
+      {
+        formId: form._id,
+        answers: [{ questionId: q1._id, value: 300 }],
+        createdAt: new Date('2026-03-01T10:00:00.000Z')
+      }
     ]);
 
     const res = await assertPipelineEquivalence(form, {
@@ -850,7 +960,12 @@ describe('PERF-03: Analytics Pipeline Optimization - 14-Scenario Semantic Equiva
       options: ['Basic', 'Premium'],
       order: 0
     });
-    const qNum = await Question.create({ formId: form._id, type: 'number', label: 'Seats', order: 1 });
+    const qNum = await Question.create({
+      formId: form._id,
+      type: 'number',
+      label: 'Seats',
+      order: 1
+    });
     const foreignId = new mongoose.Types.ObjectId();
 
     await Response.collection.insertOne({

@@ -112,7 +112,11 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
       unresolvedLateOperationsDeclared: false
     };
 
-    fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+    fs.writeFileSync(
+      path.join(tempDir, 'manifest.json'),
+      JSON.stringify(manifest, null, 2),
+      'utf8'
+    );
   };
 
   beforeAll(async () => {
@@ -121,11 +125,7 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     const upload = multer({ dest: os.tmpdir() });
     app = express();
     app.use(express.json());
-    app.post(
-      '/api/responses/:formId',
-      upload.any(),
-      submitResponse
-    );
+    app.post('/api/responses/:formId', upload.any(), submitResponse);
   });
 
   afterAll(async () => {
@@ -189,7 +189,11 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     let streamReadCount = 0;
     const originalCreateReadStream = fs.createReadStream;
     const streamSpy = vi.spyOn(fs, 'createReadStream').mockImplementation((targetPath, ...args) => {
-      if (typeof targetPath === 'string' && targetPath !== tmpPath && targetPath.startsWith(os.tmpdir())) {
+      if (
+        typeof targetPath === 'string' &&
+        targetPath !== tmpPath &&
+        targetPath.startsWith(os.tmpdir())
+      ) {
         streamReadCount++;
       }
       return originalCreateReadStream.call(fs, targetPath, ...args);
@@ -209,8 +213,8 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     expect(res.body.success).toBe(true);
 
     // Assert that fs.promises.readFile was NOT called for the upload payload (no double-read!)
-    const filePayloadReads = readFileSpy.mock.calls.filter(([p]) =>
-      typeof p === 'string' && p !== tmpPath && p.startsWith(os.tmpdir())
+    const filePayloadReads = readFileSpy.mock.calls.filter(
+      ([p]) => typeof p === 'string' && p !== tmpPath && p.startsWith(os.tmpdir())
     );
     expect(filePayloadReads.length).toBe(0);
 
@@ -260,9 +264,14 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     const destKey = `test/empty-${crypto.randomUUID()}.pdf`;
 
     // Part A: StorageService handles 0-byte payload safely
-    const storageResult = await storageService.uploadFile(Buffer.alloc(0), destKey, 'application/pdf', {
-      returnMetadata: true
-    });
+    const storageResult = await storageService.uploadFile(
+      Buffer.alloc(0),
+      destKey,
+      'application/pdf',
+      {
+        returnMetadata: true
+      }
+    );
     expect(storageResult.payloadSize).toBe(0);
     expect(storageResult.payloadHash).toBe(emptySha256);
 
@@ -372,8 +381,14 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     const key2 = resp2.answers[0].value.key;
     expect(key1).not.toBe(key2);
 
-    const j1 = await StorageJournal.findOne({ destinationKey: key1, status: STORAGE_JOURNAL_STATUS.COMMITTED }).lean();
-    const j2 = await StorageJournal.findOne({ destinationKey: key2, status: STORAGE_JOURNAL_STATUS.COMMITTED }).lean();
+    const j1 = await StorageJournal.findOne({
+      destinationKey: key1,
+      status: STORAGE_JOURNAL_STATUS.COMMITTED
+    }).lean();
+    const j2 = await StorageJournal.findOne({
+      destinationKey: key2,
+      status: STORAGE_JOURNAL_STATUS.COMMITTED
+    }).lean();
 
     expect(j1.payloadHash).toBe(crypto.createHash('sha256').update(payload1).digest('hex'));
     expect(j2.payloadHash).toBe(crypto.createHash('sha256').update(payload2).digest('hex'));
@@ -511,7 +526,10 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     let fullBufferConcatDetected = false;
     const originalConcat = Buffer.concat;
     const concatSpy = vi.spyOn(Buffer, 'concat').mockImplementation((list, totalLength) => {
-      if (Array.isArray(list) && list.some((b) => b && b.includes && b.includes('CHUNK_ONE_DATA'))) {
+      if (
+        Array.isArray(list) &&
+        list.some((b) => b && b.includes && b.includes('CHUNK_ONE_DATA'))
+      ) {
         fullBufferConcatDetected = true;
       }
       return originalConcat.call(Buffer, list, totalLength);
@@ -631,7 +649,9 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
 
     const stream1 = createStream();
     const destKey1 = `test/retry-attempt-1-${crypto.randomUUID()}.txt`;
-    const res1 = await storageService.uploadFile(stream1, destKey1, 'text/plain', { returnMetadata: true });
+    const res1 = await storageService.uploadFile(stream1, destKey1, 'text/plain', {
+      returnMetadata: true
+    });
     expect(res1.payloadHash).toBe(expectedHash);
 
     // Attempting to re-pipe the consumed stream1 yields empty / fails
@@ -640,7 +660,9 @@ describe('Phase 2D.1K.14.1.7.5: Upload TOCTOU, Single-Pass Stream Provenance & A
     // Safe application-level retry uses fresh stream factory
     const stream2 = createStream();
     const destKey2 = `test/retry-attempt-2-${crypto.randomUUID()}.txt`;
-    const res2 = await storageService.uploadFile(stream2, destKey2, 'text/plain', { returnMetadata: true });
+    const res2 = await storageService.uploadFile(stream2, destKey2, 'text/plain', {
+      returnMetadata: true
+    });
     expect(res2.payloadHash).toBe(expectedHash);
     expect(res2.key).not.toBe(res1.key);
   });

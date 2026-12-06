@@ -116,8 +116,9 @@ describe('Suite 1: Partition & Fence Identity (slotCollision)', () => {
 
     const leaseMod = await import('../../services/instanceLeaseService.js');
     const originalVerifyFence = leaseMod.verifyTransactionalFence;
-    const verifySpy = vi.spyOn(leaseMod, 'verifyTransactionalFence').mockImplementation(
-      async (session, opts) => {
+    const verifySpy = vi
+      .spyOn(leaseMod, 'verifyTransactionalFence')
+      .mockImplementation(async (session, opts) => {
         callCount++;
         trackedSlots.push(opts.slotId);
         if (callCount === 1) {
@@ -129,8 +130,7 @@ describe('Suite 1: Partition & Fence Identity (slotCollision)', () => {
           throw transientErr;
         }
         return originalVerifyFence(session, opts);
-      }
-    );
+      });
 
     const partitionKey = 'stable-slot-key-999';
     const expectedSlot = computeDesignatedSlotId(partitionKey);

@@ -18,10 +18,7 @@ import {
   isWorkerAdmissionClosed,
   QuiescenceActiveError
 } from '../services/workerCoordinationService.js';
-import {
-  drainInFlight,
-  resetInFlightMutations
-} from '../middleware/quiescenceGate.js';
+import { drainInFlight, resetInFlightMutations } from '../middleware/quiescenceGate.js';
 
 describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)', () => {
   let mongod;
@@ -116,13 +113,10 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
     let executedStrict = false;
 
     // 1. Default mode: skips cleanly and returns skipped status
-    const defaultResult = await registerWorkerTask(
-      'sweepFinalizedStagingCleanups',
-      async () => {
-        executedDefault = true;
-        return { completed: 1 };
-      }
-    );
+    const defaultResult = await registerWorkerTask('sweepFinalizedStagingCleanups', async () => {
+      executedDefault = true;
+      return { completed: 1 };
+    });
 
     expect(executedDefault).toBe(false);
     expect(defaultResult.executed).toBe(false);
@@ -237,8 +231,9 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
     // 3. Application startup initialization: quiescenceService.initialize()
     const initResult = await quiescenceService.initialize();
     expect(initResult.success).toBe(true);
-    expect(initResult.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
-    expect(initResult.activeLeaseId).toBe(lease.leaseId);
+    expect(initResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+    expect(initResult.recovered).toBe(false);
+    expect(initResult.previousLeaseId).toBe(lease.leaseId);
 
     // 4. Background worker attempts to start post-restart: must be gated
     let ranPostRestart = false;
@@ -257,15 +252,16 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
 
     const staleInitResult = await quiescenceService.initialize();
     expect(staleInitResult.success).toBe(true);
-    expect(staleInitResult.recovered).toBe(true);
-    expect(staleInitResult.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
+    expect(staleInitResult.recovered).toBe(false);
+    expect(staleInitResult.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
 
-    // Worker can now run cleanly without starvation
+    // Worker remains gated while in fail-closed RECOVERY_REQUIRED
     let ranAfterRecovery = false;
-    await registerWorkerTask('recoveredWorker', async () => {
+    const recoveryResult = await registerWorkerTask('recoveredWorker', async () => {
       ranAfterRecovery = true;
     });
-    expect(ranAfterRecovery).toBe(true);
+    expect(ranAfterRecovery).toBe(false);
+    expect(recoveryResult.skipped).toBe(true);
   });
 
   // =========================================================================
@@ -314,19 +310,19 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
     // 2. Wait for lease to expire
     await new Promise((r) => setTimeout(r, 70));
 
-    // Worker checks shouldPauseWorker -> false (stale lease auto-detected as expired/NORMAL)
+    // Worker checks shouldPauseWorker -> true (expired lease fails closed to RECOVERY_REQUIRED)
     const isPausedAfterExpiry = await shouldPauseWorker();
-    expect(isPausedAfterExpiry).toBe(false);
+    expect(isPausedAfterExpiry).toBe(true);
 
-    // Worker can now proceed with task execution
+    // Worker must remain gated (skipped) while fail-closed
     let executedAfterExpiry = false;
     const result = await registerWorkerTask('resumedWorker', async () => {
       executedAfterExpiry = true;
       return { success: true };
     });
 
-    expect(executedAfterExpiry).toBe(true);
-    expect(result).toEqual({ success: true });
+    expect(executedAfterExpiry).toBe(false);
+    expect(result.skipped).toBe(true);
     expect(getActiveWorkerTaskCount()).toBe(0);
   });
 
@@ -379,7 +375,10 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
     await drainInFlight(1000);
 
     // Transition to QUIESCED
-    const quiesced = await quiescenceService.transitionToQuiesced({ leaseId: lease.leaseId });
+    const quiesced = await quiescenceService.transitionToQuiesced({
+      leaseId: lease.leaseId,
+      enforceDrain: false
+    });
     expect(quiesced.success).toBe(true);
     expect(quiesced.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
 
@@ -396,7 +395,9 @@ describe('Quiescence Worker Race & Drain Coordination Suite (Workstream 2D.1A)',
 
     // Exactly 0 workers must execute mutations
     expect(executedCount).toBe(0);
-    expect(results.every((r) => r.skipped === true && r.reason === 'BACKUP_QUIESCENCE_ACTIVE')).toBe(true);
+    expect(
+      results.every((r) => r.skipped === true && r.reason === 'BACKUP_QUIESCENCE_ACTIVE')
+    ).toBe(true);
     expect(getActiveWorkerTaskCount()).toBe(0);
   });
 

@@ -5,6 +5,7 @@ import { logout as logoutAction, loginSuccess } from './store/authSlice';
 import { onAuthSessionChange } from './utils/api';
 import Navbar from './components/Navbar';
 import PrivateRoute from './components/PrivateRoute';
+import { ToastProvider } from './context/ToastContext';
 
 // Lazy loaded pages
 const Home = React.lazy(() => import('./pages/Home'));
@@ -16,6 +17,9 @@ const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const FormBuilder = React.lazy(() => import('./pages/FormBuilder'));
 const PublicForm = React.lazy(() => import('./pages/PublicForm'));
 const Responses = React.lazy(() => import('./pages/Responses'));
+const Settings = React.lazy(() => import('./pages/Settings'));
+const AcceptInvitation = React.lazy(() => import('./pages/AcceptInvitation'));
+const NotFound = React.lazy(() => import('./pages/NotFound'));
 
 import Loader from './components/Loader';
 
@@ -63,48 +67,60 @@ function App() {
 
   return (
     <div className="theme-transition min-h-screen flex flex-col bg-surface-app text-text-primary">
-      <Router>
-        <ScrollToTop />
-        <Navbar />
-        <Suspense fallback={<SuspenseFallback />}>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
-            <Route path="/reset-password/:token" element={<ResetPassword />} />
-            <Route path="/resetpassword/:token" element={<ResetPassword />} />
-            <Route path="/reset-password" element={<ResetPassword />} />
-            <Route path="/resetpassword" element={<ResetPassword />} />
-            <Route path="/form/:id" element={<PublicForm />} />
+      <ToastProvider>
+        <Router>
+          <ScrollToTop />
+          <Navbar />
+          <Suspense fallback={<SuspenseFallback />}>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password/:token" element={<ResetPassword />} />
+              <Route path="/resetpassword/:token" element={<ResetPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/resetpassword" element={<ResetPassword />} />
+              <Route path="/form/:id" element={<PublicForm />} />
 
-            <Route
-              path="/dashboard"
-              element={
-                <PrivateRoute>
-                  <Dashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/builder/:id"
-              element={
-                <PrivateRoute>
-                  <FormBuilder />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/responses/:id"
-              element={
-                <PrivateRoute>
-                  <Responses />
-                </PrivateRoute>
-              }
-            />
-          </Routes>
-        </Suspense>
-      </Router>
+              <Route
+                path="/dashboard"
+                element={
+                  <PrivateRoute>
+                    <Dashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/builder/:id"
+                element={
+                  <PrivateRoute>
+                    <FormBuilder />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/responses/:id"
+                element={
+                  <PrivateRoute>
+                    <Responses />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <PrivateRoute>
+                    <Settings />
+                  </PrivateRoute>
+                }
+              />
+              <Route path="/invitations/accept" element={<AcceptInvitation />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+        </Router>
+      </ToastProvider>
     </div>
   );
 }

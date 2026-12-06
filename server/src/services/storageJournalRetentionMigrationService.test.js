@@ -5,7 +5,10 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { startReplSet, stopReplSet } from '../testUtils/replSetHelper.js';
-import StorageJournal, { STORAGE_JOURNAL_STATUS, STORAGE_OPERATION_TYPE } from '../models/storageJournal.js';
+import StorageJournal, {
+  STORAGE_JOURNAL_STATUS,
+  STORAGE_OPERATION_TYPE
+} from '../models/storageJournal.js';
 import {
   StorageJournalMigrationLedger,
   MIGRATION_LEDGER_STATUS
@@ -49,14 +52,62 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
     const future = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
 
     const docs = [
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.COMMITTED, destinationKey: 'forms/f1/r1/a.pdf', vacuumAt: expired },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.COMMITTED, destinationKey: 'forms/f1/r2/b.pdf', vacuumAt: future },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.COPY_OBJECT, status: STORAGE_JOURNAL_STATUS.COMMITTED, destinationKey: 'forms/f1/r3/c.pdf', vacuumAt: future },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.COMMITTED, destinationKey: 'forms/f1/r4/d.pdf', vacuumAt: null },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.COMPENSATED, destinationKey: 'staging/s1.pdf', vacuumAt: expired },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.ABANDONED, destinationKey: 'staging/s2.pdf', vacuumAt: expired },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.DELETE_OBJECT, status: STORAGE_JOURNAL_STATUS.CONFIRMED, destinationKey: 'forms/f1/old.pdf', vacuumAt: future },
-      { operationId: crypto.randomUUID(), type: STORAGE_OPERATION_TYPE.PUT_OBJECT, status: STORAGE_JOURNAL_STATUS.PENDING, destinationKey: 'staging/p1.pdf', vacuumAt: null }
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.COMMITTED,
+        destinationKey: 'forms/f1/r1/a.pdf',
+        vacuumAt: expired
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.COMMITTED,
+        destinationKey: 'forms/f1/r2/b.pdf',
+        vacuumAt: future
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.COPY_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.COMMITTED,
+        destinationKey: 'forms/f1/r3/c.pdf',
+        vacuumAt: future
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.COMMITTED,
+        destinationKey: 'forms/f1/r4/d.pdf',
+        vacuumAt: null
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.COMPENSATED,
+        destinationKey: 'staging/s1.pdf',
+        vacuumAt: expired
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.ABANDONED,
+        destinationKey: 'staging/s2.pdf',
+        vacuumAt: expired
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.DELETE_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.CONFIRMED,
+        destinationKey: 'forms/f1/old.pdf',
+        vacuumAt: future
+      },
+      {
+        operationId: crypto.randomUUID(),
+        type: STORAGE_OPERATION_TYPE.PUT_OBJECT,
+        status: STORAGE_JOURNAL_STATUS.PENDING,
+        destinationKey: 'staging/p1.pdf',
+        vacuumAt: null
+      }
     ];
 
     await StorageJournal.insertMany(docs);
@@ -90,15 +141,33 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
 
   it('rejects APPLY mode when safeguards or confirmations are missing', async () => {
     await expect(
-      runStorageJournalRetentionMigration({ apply: true, mode: 'APPLY', databaseName: 'wrong_db', migrationId: 'm1', targetCollection: TARGET_COLLECTION })
+      runStorageJournalRetentionMigration({
+        apply: true,
+        mode: 'APPLY',
+        databaseName: 'wrong_db',
+        migrationId: 'm1',
+        targetCollection: TARGET_COLLECTION
+      })
     ).rejects.toThrow(MigrationSafeguardError);
 
     await expect(
-      runStorageJournalRetentionMigration({ apply: true, mode: 'APPLY', databaseName: dbName, migrationId: '', targetCollection: TARGET_COLLECTION })
+      runStorageJournalRetentionMigration({
+        apply: true,
+        mode: 'APPLY',
+        databaseName: dbName,
+        migrationId: '',
+        targetCollection: TARGET_COLLECTION
+      })
     ).rejects.toThrow(MigrationSafeguardError);
 
     await expect(
-      runStorageJournalRetentionMigration({ apply: true, mode: 'APPLY', databaseName: dbName, migrationId: 'm1', targetCollection: 'other_col' })
+      runStorageJournalRetentionMigration({
+        apply: true,
+        mode: 'APPLY',
+        databaseName: dbName,
+        migrationId: 'm1',
+        targetCollection: 'other_col'
+      })
     ).rejects.toThrow(MigrationSafeguardError);
   });
 
@@ -121,7 +190,9 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
     expect(applyRes.remainingEligibleCount).toBe(0);
 
     // Ledger entries created and verified
-    const ledgerEntries = await StorageJournalMigrationLedger.find({ migrationId: 'mig-test-1' }).lean();
+    const ledgerEntries = await StorageJournalMigrationLedger.find({
+      migrationId: 'mig-test-1'
+    }).lean();
     expect(ledgerEntries).toHaveLength(3);
     for (const entry of ledgerEntries) {
       expect(entry.status).toBe(MIGRATION_LEDGER_STATUS.VERIFIED);
@@ -130,9 +201,24 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
     }
 
     // Non-COMMITTED and malformed records untouched
-    expect(await StorageJournal.countDocuments({ status: STORAGE_JOURNAL_STATUS.COMPENSATED, vacuumAt: { $ne: null } })).toBe(1);
-    expect(await StorageJournal.countDocuments({ status: STORAGE_JOURNAL_STATUS.ABANDONED, vacuumAt: { $ne: null } })).toBe(1);
-    expect(await StorageJournal.countDocuments({ status: STORAGE_JOURNAL_STATUS.CONFIRMED, vacuumAt: { $ne: null } })).toBe(1);
+    expect(
+      await StorageJournal.countDocuments({
+        status: STORAGE_JOURNAL_STATUS.COMPENSATED,
+        vacuumAt: { $ne: null }
+      })
+    ).toBe(1);
+    expect(
+      await StorageJournal.countDocuments({
+        status: STORAGE_JOURNAL_STATUS.ABANDONED,
+        vacuumAt: { $ne: null }
+      })
+    ).toBe(1);
+    expect(
+      await StorageJournal.countDocuments({
+        status: STORAGE_JOURNAL_STATUS.CONFIRMED,
+        vacuumAt: { $ne: null }
+      })
+    ).toBe(1);
 
     // Idempotent second run
     const secondRes = await runStorageJournalRetentionMigration({
@@ -168,7 +254,9 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
       })
     ).rejects.toThrow('Simulated crash before batch 2');
 
-    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-crash-1' })).toBe(2);
+    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-crash-1' })).toBe(
+      2
+    );
 
     const resumeRes = await runStorageJournalRetentionMigration({
       apply: true,
@@ -181,7 +269,9 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
 
     expect(resumeRes.recordsMigrated).toBe(1);
     expect(resumeRes.remainingEligibleCount).toBe(0);
-    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-crash-1' })).toBe(3);
+    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-crash-1' })).toBe(
+      3
+    );
   });
 
   it('rejects concurrent execution when migration lease is held by another owner', async () => {
@@ -230,7 +320,9 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
       targetCollection: TARGET_COLLECTION
     });
 
-    const migratedJournals = await StorageJournal.find({ status: STORAGE_JOURNAL_STATUS.COMMITTED }).lean();
+    const migratedJournals = await StorageJournal.find({
+      status: STORAGE_JOURNAL_STATUS.COMMITTED
+    }).lean();
     expect(migratedJournals).toHaveLength(1);
     expect(migratedJournals[0].vacuumAt).toBeNull();
 
@@ -257,7 +349,10 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
           schemaVersion: '1.0',
           backupId: 'b-1',
           generation: 1,
-          artifacts: { mongo: { path: 'mongo.json', format: 'json' }, inventory: { path: 'inventory.json' } }
+          artifacts: {
+            mongo: { path: 'mongo.json', format: 'json' },
+            inventory: { path: 'inventory.json' }
+          }
         })
       );
 
@@ -346,13 +441,17 @@ describe('storageJournalRetentionMigrationService (Disposable Replica Set)', () 
           // Worker B steals lease
           await StorageJournalMigrationLease.updateOne(
             { _id: MIGRATION_LEASE_ID },
-            { $set: { ownerId: 'worker-b', fenceEpoch: 99, expiresAt: new Date(Date.now() + 60000) } }
+            {
+              $set: { ownerId: 'worker-b', fenceEpoch: 99, expiresAt: new Date(Date.now() + 60000) }
+            }
           );
         }
       })
     ).rejects.toThrow(MigrationLeaseError);
 
-    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-stale-1' })).toBe(0);
+    expect(await StorageJournalMigrationLedger.countDocuments({ migrationId: 'mig-stale-1' })).toBe(
+      0
+    );
   });
 
   it('enforces single winner under Promise.all concurrent lease acquisition (F-04)', async () => {

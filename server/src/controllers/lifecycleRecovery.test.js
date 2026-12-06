@@ -129,7 +129,7 @@ describe('Phase 4.4 Workstream 2D.1J: Lifecycle Recovery & TTL Monitor Verificat
     await quiescenceService.initialize();
 
     const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-    expect(doc.status).toBe(BACKUP_LEASE_STATUS.QUIESCED);
+    expect(doc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
     expect(doc.ttlMonitorDisabled).toBe(true);
     expect(doc.leaseId).toBe('crash-session-123');
   });
@@ -151,9 +151,9 @@ describe('Phase 4.4 Workstream 2D.1J: Lifecycle Recovery & TTL Monitor Verificat
     await quiescenceService.initialize();
 
     const doc = await BackupLease.findById(BACKUP_LEASE_SINGLETON_ID).lean();
-    expect(doc.status).toBe(BACKUP_LEASE_STATUS.NORMAL);
-    expect(doc.ttlMonitorDisabled).toBe(false);
-    expect(doc.leaseId).toBeNull();
+    expect(doc.status).toBe(BACKUP_LEASE_STATUS.RECOVERY_REQUIRED);
+    expect(doc.ttlMonitorDisabled).toBe(true);
+    expect(doc.leaseId).toBe('dead-session-456');
   });
 
   it('TS-LR-06: Line 355 resolution - active unexpired lease cannot be acquired by another bootId/runner', async () => {

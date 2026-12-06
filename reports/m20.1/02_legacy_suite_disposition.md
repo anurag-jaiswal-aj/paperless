@@ -1,0 +1,5 @@
+# 02 — Legacy Suite Disposition
+
+- **20 `quiescence*` suites** exist in `server/src/` (18 in `controllers/`, 1 in `middleware/`, 1 in `services/`). None are excluded in `vitest.config.mjs`.
+- **14 legacy infrastructure/quiescence suites** were previously reported as failing/drifting under full-directory `vitest run server/src` due to timing/race sensitivity and external-service assumptions (`quiescenceInitRace.test.js`, `quiescenceEventLoopStall.test.js`, `quiescenceHostSuspend.test.js`, `quiescenceWatchdogRestart.test.js`, `quiescenceReliability.test.js`, `quiescenceWorkerRace.test.js`, `lifecycleRecovery.test.js`, `securityAuditIntegration.test.js`, `durableSubmissionReplicaSet.test.js`, `storageJournalIntegration.test.js`, `f05F06RemediationVerification.test.js`, `uploadToctouAndProvenance.test.js`, `remoteRaceFaultInjection.test.js`, etc.).
+- **Disposition:** Kept intact (not deleted or `.skip`ped); isolated from the CI critical path while CI runs the verified 4-suite backend/reconciliation regression (`252/252` passing) + `test:client` (`162/162` passing).

@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import PublicForm from './PublicForm';
+import PublicForm, { validateQuestionAnswer } from './PublicForm';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import api from '../utils/api';
 
@@ -374,6 +374,542 @@ describe('PublicForm Component - Question Types & Visibility', () => {
 
       // The same idempotency key was retained across retries
       expect(secondKey).toBe(firstKey);
+    });
+  });
+});
+
+describe('M4 Client-Side Validation & Accessible Field-Level Errors', () => {
+  it('validates numeric min/max, zero, and empty optional fields', () => {
+    const q = {
+      _id: 'n1',
+      type: 'number',
+      label: 'Age',
+      required: false,
+      validation: { min: 0, max: 120 }
+    };
+    expect(validateQuestionAnswer(q, '')).toBeNull();
+    expect(validateQuestionAnswer(q, '0')).toBeNull();
+    expect(validateQuestionAnswer(q, 0)).toBeNull();
+    expect(validateQuestionAnswer(q, '-1')).toBe('Must be at least 0.');
+    expect(validateQuestionAnswer(q, '121')).toBe('Must be at most 120.');
+  });
+
+  it('validates text minLength, maxLength, pattern, and malformed regex safely', () => {
+    const q = {
+      _id: 't1',
+      type: 'short_text',
+      label: 'Code',
+      required: true,
+      validation: { minLength: 3, maxLength: 6, pattern: '^[A-Z]+$' }
+    };
+    expect(validateQuestionAnswer(q, '   ')).toBe('Please answer: Code');
+    expect(validateQuestionAnswer(q, 'AB')).toBe('Must be at least 3 characters.');
+    expect(validateQuestionAnswer(q, 'ABCDEFG')).toBe('Must be at most 6 characters.');
+    expect(validateQuestionAnswer(q, 'ab1')).toBe('Value does not match the required format.');
+    expect(validateQuestionAnswer(q, 'ABCD')).toBeNull();
+
+    const badRegexQ = { ...q, validation: { pattern: '[unclosed' } };
+    expect(validateQuestionAnswer(badRegexQ, 'anything')).toBe(
+      'Invalid validation pattern configured.'
+    );
+  });
+
+  it('renders accessible field-level errors, blocks submit, and clears on correction', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: { _id: 'f-m4', title: 'M4 Validation Form', description: '' },
+          questions: [
+            {
+              _id: 'q-age',
+              type: 'number',
+              label: 'Age',
+              required: true,
+              validation: { min: 18, max: 99 }
+            }
+          ]
+        }
+      }
+    });
+    api.post.mockResolvedValueOnce({ data: { success: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/form/f-m4']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('M4 Validation Form')).toBeTruthy());
+
+    const input = screen.getByLabelText(/Age/);
+    fireEvent.change(input, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit response/i }));
+
+    await waitFor(() => {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe('question-error-q-age');
+      expect(document.getElementById('question-error-q-age')?.textContent).toBe(
+        'Must be at least 18.'
+      );
+    });
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '25' } });
+    await waitFor(() => {
+      expect(input.getAttribute('aria-invalid')).toBeNull();
+      expect(document.getElementById('question-error-q-age')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /submit response/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  });
+
+  it('M13: renders custom confirmation message, unavailable state, and owner Draft Preview banner', async () => {
+    // 1. Custom confirmation message
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'f1',
+            title: 'Custom Form',
+            isAcceptingResponses: true,
+            settings: {
+              confirmationTitle: 'We got it!',
+              confirmationMessage: 'Our team will reply soon.'
+            }
+          },
+          questions: [{ _id: 'q1', type: 'short_text', label: 'Name', required: false }]
+        }
+      }
+    });
+    api.post.mockResolvedValueOnce({ data: { success: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/form/f1']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('Custom Form')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /submit response/i }));
+    await waitFor(() => {
+      expect(screen.getByText('We got it!')).toBeTruthy();
+      expect(screen.getByText('Our team will reply soon.')).toBeTruthy();
+    });
+
+    // 2. Owner Draft Preview disables submission
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: { _id: 'f2', title: 'Draft Form', status: 'draft' },
+          questions: []
+        }
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/form/f2?preview=true']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain('Draft Preview');
+      expect(
+        screen.getByRole('button', { name: /Submission Disabled in Draft Preview/i }).disabled
+      ).toBe(true);
+    });
+  });
+
+  it('M13.1: renders unavailable states (NOT_OPEN_YET, SCHEDULE_CLOSED, MAX_RESPONSES_REACHED) without submit controls', async () => {
+    // 1. NOT_OPEN_YET
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'f3',
+            title: 'Future Form',
+            isAcceptingResponses: false,
+            unavailableReason: 'NOT_OPEN_YET',
+            settings: {}
+          },
+          questions: []
+        }
+      }
+    });
+    render(
+      <MemoryRouter initialEntries={['/form/f3']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('This form is not open yet.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /submit response/i })).toBeNull();
+    });
+
+    // 2. SCHEDULE_CLOSED with custom closedMessage
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'f4',
+            title: 'Closed Form',
+            isAcceptingResponses: false,
+            unavailableReason: 'SCHEDULE_CLOSED',
+            settings: { closedMessage: 'Applications closed for 2026.' }
+          },
+          questions: []
+        }
+      }
+    });
+    render(
+      <MemoryRouter initialEntries={['/form/f4']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Applications closed for 2026.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /submit response/i })).toBeNull();
+    });
+
+    // 3. MAX_RESPONSES_REACHED with default closed message
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'f5',
+            title: 'Full Form',
+            isAcceptingResponses: false,
+            unavailableReason: 'MAX_RESPONSES_REACHED'
+          },
+          questions: []
+        }
+      }
+    });
+    render(
+      <MemoryRouter initialEntries={['/form/f5']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('This form is no longer accepting responses.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /submit response/i })).toBeNull();
+    });
+  });
+
+  it('M19: binds id, aria-invalid, aria-describedby on dropdown/date/file and routes file size errors to fieldErrors', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: { _id: 'f-m19', title: 'M19 A11y Form', status: 'published' },
+          questions: [
+            {
+              _id: 'q-drop',
+              type: 'dropdown',
+              label: 'Role',
+              required: true,
+              options: ['Dev', 'PM']
+            },
+            { _id: 'q-date', type: 'date', label: 'Start Date', required: true },
+            { _id: 'q-file', type: 'file', label: 'Resume', required: false }
+          ]
+        }
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/form/f-m19']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const dropdown = await screen.findByLabelText(/Role/);
+    const dateInput = screen.getByLabelText(/Start Date/);
+    const fileInput = screen.getByLabelText(/Resume/);
+
+    expect(dropdown.id).toBe('question-q-drop');
+    expect(dateInput.id).toBe('question-q-date');
+    expect(fileInput.id).toBe('question-q-file');
+
+    // Oversized file sets fieldErrors[q-file], NOT global error
+    const bigFile = new File([new Uint8Array(6 * 1024 * 1024)], 'big.pdf', {
+      type: 'application/pdf'
+    });
+    fireEvent.change(fileInput, { target: { files: [bigFile] } });
+
+    await waitFor(() => {
+      expect(fileInput.getAttribute('aria-invalid')).toBe('true');
+      expect(fileInput.getAttribute('aria-describedby')).toBe('question-error-q-file');
+      expect(screen.getByText(/exceeds maximum allowed size of 5MB/i)).toBeTruthy();
+    });
+
+    // Valid file clears fieldErrors[q-file]
+    const okFile = new File(['hello'], 'ok.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [okFile] } });
+
+    await waitFor(() => {
+      expect(fileInput.getAttribute('aria-invalid')).toBeNull();
+      expect(screen.queryByText(/exceeds maximum allowed size of 5MB/i)).toBeNull();
+    });
+  });
+
+  it('M23: renders semantic fieldset/legend groups with aria-invalid, aria-describedby, and error clearing for single_choice, multiple_choice, and rating', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'form-m23-1',
+            title: 'Grouped Controls Form',
+            status: 'published',
+            isAcceptingResponses: true
+          },
+          questions: [
+            {
+              _id: 'q-sc',
+              type: 'single_choice',
+              label: 'Favorite Color',
+              required: true,
+              options: ['Red', 'Blue']
+            },
+            {
+              _id: 'q-mc',
+              type: 'multiple_choice',
+              label: 'Hobbies',
+              required: true,
+              options: ['Reading', 'Coding', 'Music']
+            },
+            { _id: 'q-rat', type: 'rating', label: 'Satisfaction', required: true }
+          ]
+        }
+      }
+    });
+    api.post.mockResolvedValueOnce({ data: { success: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/form/form-m23-1']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const scGroup = await screen.findByRole('group', { name: /Favorite Color/i });
+    const mcGroup = screen.getByRole('group', { name: /Hobbies/i });
+    const ratGroup = screen.getByRole('group', { name: /Satisfaction/i });
+
+    expect(scGroup.tagName).toBe('FIELDSET');
+    expect(mcGroup.tagName).toBe('FIELDSET');
+    expect(ratGroup.tagName).toBe('FIELDSET');
+
+    // Submit empty form -> all 3 groups marked invalid with aria-describedby
+    fireEvent.submit(document.querySelector('form'));
+
+    await waitFor(() => {
+      expect(scGroup.getAttribute('aria-invalid')).toBe('true');
+      expect(scGroup.getAttribute('aria-describedby')).toBe('question-error-q-sc');
+      expect(mcGroup.getAttribute('aria-invalid')).toBe('true');
+      expect(mcGroup.getAttribute('aria-describedby')).toBe('question-error-q-mc');
+      expect(ratGroup.getAttribute('aria-invalid')).toBe('true');
+      expect(ratGroup.getAttribute('aria-describedby')).toBe('question-error-q-rat');
+    });
+
+    // First invalid group (single_choice) receives focus on its first radio
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Red' }));
+
+    // Select radio, independent checkboxes, and rating -> errors clear
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Reading' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Music' }));
+    fireEvent.click(screen.getByRole('button', { name: '4' }));
+
+    await waitFor(() => {
+      expect(scGroup.getAttribute('aria-invalid')).toBe('false');
+      expect(mcGroup.getAttribute('aria-invalid')).toBe('false');
+      expect(ratGroup.getAttribute('aria-invalid')).toBe('false');
+    });
+
+    // Submit -> payload format unchanged
+    fireEvent.submit(document.querySelector('form'));
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/responses/form-m23-1',
+        {
+          answers: [
+            { questionId: 'q-sc', value: 'Blue' },
+            { questionId: 'q-mc', value: ['Reading', 'Music'] },
+            { questionId: 'q-rat', value: 4 }
+          ]
+        },
+        expect.any(Object)
+      );
+    });
+  });
+
+  it('M23: focuses first invalid control in question order across grouped and non-grouped questions', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'form-m23-2',
+            title: 'Mixed Order Form',
+            status: 'published',
+            isAcceptingResponses: true
+          },
+          questions: [
+            {
+              _id: 'q-mc',
+              type: 'multiple_choice',
+              label: 'Pick Any',
+              required: true,
+              options: ['Opt A', 'Opt B']
+            },
+            { _id: 'q-txt', type: 'short_text', label: 'Your Name', required: true }
+          ]
+        }
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/form/form-m23-2']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await screen.findByRole('group', { name: /Pick Any/i });
+    fireEvent.submit(document.querySelector('form'));
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Opt A' }));
+    });
+
+    // Fix grouped control, leave short_text empty -> focus moves to short_text
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Opt B' }));
+    fireEvent.submit(document.querySelector('form'));
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText(/Your Name/i));
+    });
+  });
+
+  it('M23.1: supports keyboard selection on single_choice radios and rating buttons with aria-pressed and numeric payload', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'form-m231',
+            title: 'Keyboard Form',
+            status: 'published',
+            isAcceptingResponses: true
+          },
+          questions: [
+            {
+              _id: 'q-sc',
+              type: 'single_choice',
+              label: 'Choice',
+              required: true,
+              options: ['Alpha', 'Beta']
+            },
+            { _id: 'q-rat', type: 'rating', label: 'Score', required: true }
+          ]
+        }
+      }
+    });
+    api.post.mockResolvedValueOnce({ data: { success: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/form/form-m231']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const betaRadio = await screen.findByRole('radio', { name: 'Beta' });
+    betaRadio.focus();
+    fireEvent.keyDown(betaRadio, { key: ' ', code: 'Space' });
+    fireEvent.click(betaRadio);
+    expect(betaRadio.checked).toBe(true);
+    expect(screen.getByRole('radio', { name: 'Alpha' }).checked).toBe(false);
+
+    const rating3 = screen.getByRole('button', { name: '3' });
+    rating3.focus();
+    fireEvent.keyDown(rating3, { key: 'Enter', code: 'Enter' });
+    fireEvent.click(rating3);
+    expect(rating3.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '4' }).getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.submit(document.querySelector('form'));
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/responses/form-m231',
+        {
+          answers: [
+            { questionId: 'q-sc', value: 'Beta' },
+            { questionId: 'q-rat', value: 3 }
+          ]
+        },
+        expect.any(Object)
+      );
+    });
+  });
+
+  it('M25: exposes sr-only (required) on non-grouped required fields and role="alert" on top-level validation error banner', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          form: {
+            _id: 'form-m25',
+            title: 'M25 Form',
+            status: 'published',
+            isAcceptingResponses: true
+          },
+          questions: [{ _id: 'q-short', type: 'short_text', label: 'Full Name', required: true }]
+        }
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/form/form-m25']}>
+        <Routes>
+          <Route path="/form/:id" element={<PublicForm />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const label = await screen.findByText(/Full Name/i);
+    expect(label.textContent).toContain('(required)');
+
+    fireEvent.submit(document.querySelector('form'));
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).toContain('Please fix the highlighted errors before submitting.');
     });
   });
 });

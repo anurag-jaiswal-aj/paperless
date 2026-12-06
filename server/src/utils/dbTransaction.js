@@ -31,16 +31,29 @@ export class PartitionKeyRequiredError extends TypeError {
 export const isUnknownTransactionCommitResult = (error) => {
   if (!error) return false;
   // 1. Direct label check on error or cause
-  if (typeof error.hasErrorLabel === 'function' && error.hasErrorLabel('UnknownTransactionCommitResult')) {
+  if (
+    typeof error.hasErrorLabel === 'function' &&
+    error.hasErrorLabel('UnknownTransactionCommitResult')
+  ) {
     return true;
   }
-  if (error.cause && typeof error.cause.hasErrorLabel === 'function' && error.cause.hasErrorLabel('UnknownTransactionCommitResult')) {
+  if (
+    error.cause &&
+    typeof error.cause.hasErrorLabel === 'function' &&
+    error.cause.hasErrorLabel('UnknownTransactionCommitResult')
+  ) {
     return true;
   }
-  if (Array.isArray(error.errorLabels) && error.errorLabels.includes('UnknownTransactionCommitResult')) {
+  if (
+    Array.isArray(error.errorLabels) &&
+    error.errorLabels.includes('UnknownTransactionCommitResult')
+  ) {
     return true;
   }
-  if (Array.isArray(error.cause?.errorLabels) && error.cause.errorLabels.includes('UnknownTransactionCommitResult')) {
+  if (
+    Array.isArray(error.cause?.errorLabels) &&
+    error.cause.errorLabels.includes('UnknownTransactionCommitResult')
+  ) {
     return true;
   }
 
@@ -243,7 +256,9 @@ export const withRequiredTransaction = async (operation, txOptions = {}) => {
     assertLeader = leaseService.assertInstanceLeader;
   } catch (err) {
     if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging') {
-      const leaderErr = new Error(`Critical failure loading instance lease service: ${err.message}`);
+      const leaderErr = new Error(
+        `Critical failure loading instance lease service: ${err.message}`
+      );
       leaderErr.name = 'InstanceFencedError';
       leaderErr.code = 'INSTANCE_FENCED';
       leaderErr.statusCode = 503;
@@ -276,9 +291,7 @@ export const withRequiredTransaction = async (operation, txOptions = {}) => {
   if (typeof rawKey === 'string') {
     normalizedKey = rawKey.trim();
     if (normalizedKey.length === 0) {
-      throw new PartitionKeyRequiredError(
-        'partitionKey must be a non-empty string'
-      );
+      throw new PartitionKeyRequiredError('partitionKey must be a non-empty string');
     }
   } else if (typeof rawKey === 'number') {
     if (Number.isNaN(rawKey)) {
@@ -296,9 +309,7 @@ export const withRequiredTransaction = async (operation, txOptions = {}) => {
       );
     }
     if (!normalizedKey) {
-      throw new PartitionKeyRequiredError(
-        'partitionKey converted to an empty string'
-      );
+      throw new PartitionKeyRequiredError('partitionKey converted to an empty string');
     }
   } else {
     throw new PartitionKeyRequiredError(

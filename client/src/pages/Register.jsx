@@ -51,17 +51,19 @@ const Register = () => {
       });
 
       if (response.data.success) {
-        dispatch(loginSuccess({
-          user: response.data.data.user,
-          token: response.data.data.token
-        }));
+        dispatch(
+          loginSuccess({
+            user: response.data.data.user,
+            token: response.data.data.token
+          })
+        );
         api.notifyAuthLogin?.(response.data.data.user);
         navigate('/dashboard');
       }
     } catch (err) {
-      dispatch(loginFailure(
-        err.response?.data?.message || 'Registration failed. Please try again.'
-      ));
+      dispatch(
+        loginFailure(err.response?.data?.message || 'Registration failed. Please try again.')
+      );
     }
   };
 
@@ -82,85 +84,84 @@ const Register = () => {
               </div>
             )}
 
-          <div>
-            <label htmlFor="name" className="block mb-2 font-medium">
-              Full Name
-            </label>
-            <input
-              type="text"
-              id="name"
-              name="name"
-              value={formData.name}
-              onChange={handleChange}
-              required
-              className="input theme-transition"
-              placeholder="John Doe"
-            />
-          </div>
+            <div>
+              <label htmlFor="name" className="block mb-2 font-medium">
+                Full Name
+              </label>
+              <input
+                type="text"
+                id="name"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                required
+                className="input theme-transition"
+                placeholder="John Doe"
+              />
+            </div>
 
-          <div>
-            <label htmlFor="email" className="block mb-2 font-medium">
-              Email
-            </label>
-            <input
-              type="email"
-              id="email"
-              name="email"
-              value={formData.email}
-              onChange={handleChange}
-              required
-              className="input theme-transition"
-              placeholder="you@example.com"
-            />
-          </div>
+            <div>
+              <label htmlFor="email" className="block mb-2 font-medium">
+                Email
+              </label>
+              <input
+                type="email"
+                id="email"
+                name="email"
+                value={formData.email}
+                onChange={handleChange}
+                required
+                className="input theme-transition"
+                placeholder="you@example.com"
+              />
+            </div>
 
-          <div>
-            <label htmlFor="password" className="block mb-2 font-medium">
-              Password
-            </label>
-            <input
-              type="password"
-              id="password"
-              name="password"
-              value={formData.password}
-              onChange={handleChange}
-              required
-              minLength={6}
-              className="input theme-transition"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label htmlFor="password" className="block mb-2 font-medium">
+                Password
+              </label>
+              <input
+                type="password"
+                id="password"
+                name="password"
+                value={formData.password}
+                onChange={handleChange}
+                required
+                minLength={6}
+                className="input theme-transition"
+                placeholder="••••••••"
+              />
+            </div>
 
-          <div>
-            <label htmlFor="confirmPassword" className="block mb-2 font-medium">
-              Confirm Password
-            </label>
-            <input
-              type="password"
-              id="confirmPassword"
-              name="confirmPassword"
-              value={formData.confirmPassword}
-              onChange={handleChange}
-              required
-              minLength={6}
-              className="input"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label htmlFor="confirmPassword" className="block mb-2 font-medium">
+                Confirm Password
+              </label>
+              <input
+                type="password"
+                id="confirmPassword"
+                name="confirmPassword"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                required
+                minLength={6}
+                className="input"
+                placeholder="••••••••"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn btn-lg w-full btn-primary mt-2"
-          >
-            {loading ? 'Creating account...' : 'Sign Up'}
-          </button>
-        </form>
+            <button type="submit" disabled={loading} className="btn btn-lg w-full btn-primary mt-2">
+              {loading ? 'Creating account...' : 'Sign Up'}
+            </button>
+          </form>
         </div>
 
         <p className="text-center mt-8 opacity-70">
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-gray-900 dark:text-text-primary hover:underline">
+          <Link
+            to="/login"
+            className="font-semibold text-gray-900 dark:text-text-primary hover:underline"
+          >
             Sign in
           </Link>
         </p>

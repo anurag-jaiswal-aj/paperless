@@ -19,7 +19,12 @@ export class TaskSettlementToken {
     if (!coordinator || typeof coordinator !== 'object') {
       throw new TypeError('coordinator must be a valid object');
     }
-    if (!task || typeof task !== 'object' || typeof task.taskId !== 'string' || task.taskId.trim().length === 0) {
+    if (
+      !task ||
+      typeof task !== 'object' ||
+      typeof task.taskId !== 'string' ||
+      task.taskId.trim().length === 0
+    ) {
       throw new TypeError('task must be a valid task object with a non-empty string taskId');
     }
 

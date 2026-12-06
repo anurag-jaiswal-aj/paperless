@@ -25,7 +25,8 @@ export const APP_WORKER_ROLE = Object.freeze({
   STORAGE_RECONCILIATION: 'storage_reconciliation',
   DELETION_CLEANUP: 'deletion_cleanup',
   SUBMISSION_INDEXING: 'submission_indexing',
-  PREFIX_SWEEP: 'prefix_sweep'
+  PREFIX_SWEEP: 'prefix_sweep',
+  WEBHOOK_DISPATCH: 'webhook_dispatch'
 });
 
 export const DEFAULT_WORKER_LEASE_TTL_MS = 30000; // 30 seconds
@@ -132,10 +133,7 @@ appWorkerSchema.index(
   { name: 'idx_worker_id_incarnation_status' }
 );
 
-appWorkerSchema.index(
-  { role: 1, status: 1 },
-  { name: 'idx_worker_role_status' }
-);
+appWorkerSchema.index({ role: 1, status: 1 }, { name: 'idx_worker_role_status' });
 
 // =========================================================================
 // Static Methods & Atomic Compare-And-Swap (CAS) Lease Operations
@@ -274,15 +272,8 @@ appWorkerSchema.statics.acquireRole = async function (role, params, options = {}
  * @returns {Promise<AppWorker|null>}
  */
 appWorkerSchema.statics.heartbeat = async function (role, params, options = {}) {
-  const {
-    workerId,
-    incarnationId,
-    expectedEpoch,
-    leaseTtlMs,
-    status,
-    activeClaimCount,
-    metadata
-  } = params;
+  const { workerId, incarnationId, expectedEpoch, leaseTtlMs, status, activeClaimCount, metadata } =
+    params;
 
   if (typeof expectedEpoch !== 'number') {
     throw new TypeError('heartbeat requires numeric expectedEpoch');
@@ -297,11 +288,7 @@ appWorkerSchema.statics.heartbeat = async function (role, params, options = {}) 
     incarnationId,
     epoch: expectedEpoch,
     status: {
-      $in: [
-        APP_WORKER_STATUS.STARTING,
-        APP_WORKER_STATUS.ACTIVE,
-        APP_WORKER_STATUS.DRAINING
-      ]
+      $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
     },
     heartbeatExpiresAt: { $gt: now }
   };
@@ -417,11 +404,7 @@ appWorkerSchema.statics.releaseRole = async function (role, params, options = {}
     incarnationId,
     epoch: expectedEpoch,
     status: {
-      $in: [
-        APP_WORKER_STATUS.STARTING,
-        APP_WORKER_STATUS.ACTIVE,
-        APP_WORKER_STATUS.DRAINING
-      ]
+      $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
     }
   };
 
@@ -493,11 +476,7 @@ appWorkerSchema.statics.takeOverRole = async function (role, params, options = {
       { status: APP_WORKER_STATUS.RECOVERY_REQUIRED },
       {
         status: {
-          $in: [
-            APP_WORKER_STATUS.STARTING,
-            APP_WORKER_STATUS.ACTIVE,
-            APP_WORKER_STATUS.DRAINING
-          ]
+          $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
         },
         heartbeatExpiresAt: { $lt: quarantineThreshold }
       }
@@ -548,11 +527,7 @@ appWorkerSchema.statics.recoverExpiredRoles = async function (options = {}) {
   const recoveryRes = await this.updateMany(
     {
       status: {
-        $in: [
-          APP_WORKER_STATUS.STARTING,
-          APP_WORKER_STATUS.ACTIVE,
-          APP_WORKER_STATUS.DRAINING
-        ]
+        $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
       },
       heartbeatExpiresAt: { $lt: now },
       activeClaimCount: { $gt: 0 }
@@ -570,17 +545,10 @@ appWorkerSchema.statics.recoverExpiredRoles = async function (options = {}) {
   const expiredRes = await this.updateMany(
     {
       status: {
-        $in: [
-          APP_WORKER_STATUS.STARTING,
-          APP_WORKER_STATUS.ACTIVE,
-          APP_WORKER_STATUS.DRAINING
-        ]
+        $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
       },
       heartbeatExpiresAt: { $lt: now },
-      $or: [
-        { activeClaimCount: { $lte: 0 } },
-        { activeClaimCount: { $exists: false } }
-      ]
+      $or: [{ activeClaimCount: { $lte: 0 } }, { activeClaimCount: { $exists: false } }]
     },
     {
       $set: {
@@ -620,7 +588,9 @@ appWorkerSchema.statics.adjustActiveClaims = async function (role, params, optio
     workerId,
     incarnationId,
     epoch: expectedEpoch,
-    status: { $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING] },
+    status: {
+      $in: [APP_WORKER_STATUS.STARTING, APP_WORKER_STATUS.ACTIVE, APP_WORKER_STATUS.DRAINING]
+    },
     heartbeatExpiresAt: { $gt: now }
   };
 

@@ -1,10 +1,23 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import api from '../utils/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { FiDownload, FiZap, FiArrowLeft, FiBarChart2, FiAlertCircle } from 'react-icons/fi';
+import {
+  FiDownload,
+  FiZap,
+  FiArrowLeft,
+  FiBarChart2,
+  FiAlertCircle,
+  FiTrash2,
+  FiEye,
+  FiGrid,
+  FiList
+} from 'react-icons/fi';
 import Loader from '../components/Loader';
+import ConfirmDialog from '../components/ConfirmDialog';
+import FilePreviewModal, { isPreviewableMimeType } from '../components/FilePreviewModal';
+import { useToast } from '../context/ToastContext';
 
 const getQuestionId = (questionRef) => {
   if (!questionRef) return null;
@@ -33,7 +46,7 @@ export const getCategoryItems = (ids, indexes) => {
   return { items: [], isId: false };
 };
 
-const renderAnswerContent = (answer, response, formId) => {
+const renderAnswerContent = (answer, response, formId, onPreviewFile) => {
   if (answer == null || answer.value == null) {
     return null;
   }
@@ -72,20 +85,42 @@ const renderAnswerContent = (answer, response, formId) => {
 
       if (formId && respId && questionId) {
         const downloadUrl = `/api/responses/${encodeURIComponent(formId)}/${encodeURIComponent(respId)}/file/${encodeURIComponent(questionId)}`;
+        const inlineUrl = `${downloadUrl}?inline=1`;
+        const canPreview = Boolean(onPreviewFile) && isPreviewableMimeType(value.mimeType);
         return (
-          <a
-            href={downloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-primary hover:underline font-medium break-all"
-            aria-label={`Download ${fileName}`}
-          >
-            <FiDownload className="shrink-0" size={16} />
-            <span>{fileName}</span>
-            {fileSizeText && (
-              <span className="text-xs opacity-60 font-normal">({fileSizeText})</span>
+          <div className="inline-flex flex-wrap items-center gap-3">
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-primary hover:underline font-medium break-all"
+              aria-label={`Download ${fileName}`}
+            >
+              <FiDownload className="shrink-0" size={16} />
+              <span>{fileName}</span>
+              {fileSizeText && (
+                <span className="text-xs opacity-60 font-normal">({fileSizeText})</span>
+              )}
+            </a>
+            {canPreview && (
+              <button
+                type="button"
+                onClick={() =>
+                  onPreviewFile({
+                    fileName,
+                    mimeType: value.mimeType,
+                    downloadUrl,
+                    inlineUrl
+                  })
+                }
+                className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+                aria-label={`Preview ${fileName}`}
+              >
+                <FiEye size={13} />
+                <span>Preview</span>
+              </button>
             )}
-          </a>
+          </div>
         );
       }
 
@@ -114,6 +149,10 @@ const Responses = () => {
   const { theme } = useSelector((state) => state.theme);
   const [form, setForm] = useState(null);
   const [responses, setResponses] = useState([]);
+  const [deletingResponseId, setDeletingResponseId] = useState(null);
+  const [pendingDeleteResponseId, setPendingDeleteResponseId] = useState(null);
+  const [previewFile, setPreviewFile] = useState(null);
+  const toast = useToast();
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState('');
@@ -127,10 +166,49 @@ const Responses = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [totalResponses, setTotalResponses] = useState(0);
   const [fetchError, setFetchError] = useState(null);
+  const [startDateInput, setStartDateInput] = useState('');
+  const [endDateInput, setEndDateInput] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedRange, setAppliedRange] = useState({ startDate: '', endDate: '' });
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [dateError, setDateError] = useState('');
+  const [viewMode, setViewMode] = useState('card');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
+  const exportCleanupRef = useRef([]);
+  const requestSeqRef = useRef(0);
+  const analyticsSeqRef = useRef(0);
+  const summarySeqRef = useRef(0);
+  const themesSeqRef = useRef(0);
+  const categoriesSeqRef = useRef(0);
 
-  const fetchResponses = async (pageNum) => {
+  const buildDateQuery = (range) => {
+    const params = new URLSearchParams();
+    if (range?.startDate) params.set('startDate', range.startDate);
+    if (range?.endDate) params.set('endDate', range.endDate);
+    return params.toString();
+  };
+
+  const buildFilterQuery = (range, search) => {
+    const params = new URLSearchParams();
+    if (range?.startDate) params.set('startDate', range.startDate);
+    if (range?.endDate) params.set('endDate', range.endDate);
+    if (search) params.set('search', search);
+    return params.toString();
+  };
+
+  const fetchResponses = async (pageNum, range = appliedRange, search = appliedSearch) => {
+    const seq = ++requestSeqRef.current;
+    setSelectedIds([]);
     try {
-      const res = await api.get(`/api/responses/${id}?page=${pageNum}&limit=${pageSize || 10}`);
+      const filterQs = buildFilterQuery(range, search);
+      const res = await api.get(
+        `/api/responses/${id}?page=${pageNum}&limit=${pageSize || 10}${filterQs ? `&${filterQs}` : ''}`
+      );
+      if (seq !== requestSeqRef.current) return;
       setResponses(res.data.data);
       setTotalPages(res.data.pagination.pages);
       setPage(res.data.pagination.page);
@@ -141,55 +219,166 @@ const Responses = () => {
         setTotalResponses(res.data.pagination.total);
       }
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       console.error('Failed to load page', err);
+      toast.error(err.response?.data?.message || 'Failed to load responses');
     }
   };
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setFetchError(null);
+  const refreshAnalytics = async (
+    targetFormId = id,
+    range = appliedRange,
+    search = appliedSearch
+  ) => {
+    const seq = ++analyticsSeqRef.current;
     try {
-      const [formRes, responsesRes, analyticsRes] = await Promise.all([
-        api.get(`/api/forms/${id}`),
-        api.get(`/api/responses/${id}?page=1&limit=10`),
-        api.get(`/api/responses/${id}/analytics`)
-      ]);
-
-      setForm(formRes.data.data.form);
-      setResponses(responsesRes.data.data);
-      setTotalPages(responsesRes.data.pagination.pages);
-      setPage(responsesRes.data.pagination.page || 1);
-      if (responsesRes.data.pagination?.limit) {
-        setPageSize(responsesRes.data.pagination.limit);
-      }
-      if (responsesRes.data.pagination?.total !== undefined) {
-        setTotalResponses(responsesRes.data.pagination.total);
-      } else if (analyticsRes.data.data?.totalResponses !== undefined) {
+      const filterQs = buildFilterQuery(range, search);
+      const analyticsRes = await api.get(
+        `/api/responses/${targetFormId}/analytics${filterQs ? `?${filterQs}` : ''}`
+      );
+      if (seq !== analyticsSeqRef.current) return;
+      setAnalytics(analyticsRes.data.data);
+      if (analyticsRes.data.data?.totalResponses !== undefined) {
         setTotalResponses(analyticsRes.data.data.totalResponses);
       }
-      setAnalytics(analyticsRes.data.data);
     } catch (err) {
-      setFetchError(err.response?.data?.message || 'Failed to load responses');
-    } finally {
-      setLoading(false);
+      if (seq !== analyticsSeqRef.current) return;
+      console.error('Failed to refresh analytics', err);
+      toast.error(err.response?.data?.message || 'Failed to refresh analytics');
     }
-  }, [id]);
+  };
+
+  const refreshAfterDeletion = async (deletedCountOnPage = 1) => {
+    summarySeqRef.current++;
+    themesSeqRef.current++;
+    categoriesSeqRef.current++;
+    setSummary('');
+    setThemes(null);
+    setCategories(null);
+    setSelectedIds([]);
+    const nextPage = responses.length <= deletedCountOnPage && page > 1 ? page - 1 : page;
+    await Promise.all([
+      fetchResponses(nextPage, appliedRange, appliedSearch),
+      refreshAnalytics(id, appliedRange, appliedSearch)
+    ]);
+  };
+
+  const fetchData = useCallback(
+    async (range = { startDate: '', endDate: '' }, search = '') => {
+      const seq = ++requestSeqRef.current;
+      setSelectedIds([]);
+      setLoading(true);
+      setFetchError(null);
+      try {
+        const filterQs = buildFilterQuery(range, search);
+        const [formRes, responsesRes, analyticsRes] = await Promise.all([
+          api.get(`/api/forms/${id}`),
+          api.get(`/api/responses/${id}?page=1&limit=10${filterQs ? `&${filterQs}` : ''}`),
+          api.get(`/api/responses/${id}/analytics${filterQs ? `?${filterQs}` : ''}`)
+        ]);
+        if (seq !== requestSeqRef.current) return;
+
+        setForm(formRes.data.data.form);
+        setResponses(responsesRes.data.data);
+        setTotalPages(responsesRes.data.pagination.pages);
+        setPage(responsesRes.data.pagination.page || 1);
+        if (responsesRes.data.pagination?.limit) {
+          setPageSize(responsesRes.data.pagination.limit);
+        }
+        if (responsesRes.data.pagination?.total !== undefined) {
+          setTotalResponses(responsesRes.data.pagination.total);
+        } else if (analyticsRes.data.data?.totalResponses !== undefined) {
+          setTotalResponses(analyticsRes.data.data.totalResponses);
+        }
+        setAnalytics(analyticsRes.data.data);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setFetchError(err.response?.data?.message || 'Failed to load responses');
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [id]
+  );
 
   useEffect(() => {
     // eslint-disable-next-line
-    fetchData();
+    fetchData({ startDate: '', endDate: '' });
   }, [fetchData]);
 
-  const handleExport = async (format) => {
-    try {
-      const response = await api.get(`/api/responses/${id}/export?format=${format}`, {
-        responseType: format === 'csv' ? 'blob' : 'json'
+  const handleApplyDateFilter = (e) => {
+    e.preventDefault();
+    if (startDateInput && endDateInput && endDateInput < startDateInput) {
+      setDateError('End date cannot be before start date.');
+      return;
+    }
+    setDateError('');
+    const nextRange = { startDate: startDateInput, endDate: endDateInput };
+    const nextSearch = searchInput.trim();
+    setAppliedRange(nextRange);
+    setAppliedSearch(nextSearch);
+    summarySeqRef.current++;
+    themesSeqRef.current++;
+    categoriesSeqRef.current++;
+    setGeneratingSummary(false);
+    setGeneratingThemes(false);
+    setGeneratingCategories(false);
+    setSummary('');
+    setThemes(null);
+    setCategories(null);
+    fetchData(nextRange, nextSearch);
+  };
+
+  const handleClearDateFilter = () => {
+    setStartDateInput('');
+    setEndDateInput('');
+    setSearchInput('');
+    setDateError('');
+    const emptyRange = { startDate: '', endDate: '' };
+    setAppliedRange(emptyRange);
+    setAppliedSearch('');
+    summarySeqRef.current++;
+    themesSeqRef.current++;
+    categoriesSeqRef.current++;
+    setGeneratingSummary(false);
+    setGeneratingThemes(false);
+    setGeneratingCategories(false);
+    setSummary('');
+    setThemes(null);
+    setCategories(null);
+    fetchData(emptyRange, '');
+  };
+
+  useEffect(() => {
+    return () => {
+      exportCleanupRef.current.forEach(({ url, timerId }) => {
+        clearTimeout(timerId);
+        window.URL.revokeObjectURL(url);
       });
+      exportCleanupRef.current = [];
+    };
+  }, []);
+
+  const handleExport = async (format) => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
+    let objectUrl = null;
+    try {
+      const filterQs = buildFilterQuery(appliedRange, appliedSearch);
+      const response = await api.get(
+        `/api/responses/${id}/export?format=${format}${filterQs ? `&${filterQs}` : ''}`,
+        {
+          responseType: format === 'csv' ? 'blob' : 'json'
+        }
+      );
 
       if (format === 'csv') {
-        const url = window.URL.createObjectURL(new Blob([response.data]));
+        objectUrl = window.URL.createObjectURL(new Blob([response.data]));
         const link = document.createElement('a');
-        link.href = url;
+        link.href = objectUrl;
         link.setAttribute('download', `responses-${id}.csv`);
         document.body.appendChild(link);
         link.click();
@@ -197,58 +386,98 @@ const Responses = () => {
       } else {
         const dataStr = JSON.stringify(response.data.data, null, 2);
         const dataBlob = new Blob([dataStr], { type: 'application/json' });
-        const url = window.URL.createObjectURL(dataBlob);
+        objectUrl = window.URL.createObjectURL(dataBlob);
         const link = document.createElement('a');
-        link.href = url;
+        link.href = objectUrl;
         link.setAttribute('download', `responses-${id}.json`);
         document.body.appendChild(link);
         link.click();
         link.remove();
       }
+
+      const urlToRevoke = objectUrl;
+      objectUrl = null;
+      const timerId = setTimeout(() => {
+        window.URL.revokeObjectURL(urlToRevoke);
+        exportCleanupRef.current = exportCleanupRef.current.filter(
+          (entry) => entry.timerId !== timerId
+        );
+      }, 1000);
+      exportCleanupRef.current.push({ url: urlToRevoke, timerId });
     } catch (err) {
-      alert('Failed to export responses');
+      if (objectUrl) {
+        window.URL.revokeObjectURL(objectUrl);
+      }
+      toast.error('Failed to export responses');
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
     }
   };
 
   const handleGenerateSummary = async () => {
+    const seq = ++summarySeqRef.current;
     setGeneratingSummary(true);
     try {
-      const response = await api.post(`/api/ai/responses/summary/${id}`);
+      const dateQs = buildDateQuery(appliedRange);
+      const response = await api.post(
+        `/api/ai/responses/summary/${id}${dateQs ? `?${dateQs}` : ''}`
+      );
+      if (seq !== summarySeqRef.current) return;
       if (response.data.success) {
         setSummary(response.data.data);
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to generate summary. Check your API key.');
+      if (seq !== summarySeqRef.current) return;
+      toast.error(err.response?.data?.message || 'Failed to generate summary. Check your API key.');
     } finally {
-      setGeneratingSummary(false);
+      if (seq === summarySeqRef.current) {
+        setGeneratingSummary(false);
+      }
     }
   };
 
   const handleExtractThemes = async () => {
+    const seq = ++themesSeqRef.current;
     setGeneratingThemes(true);
     try {
-      const response = await api.post(`/api/ai/responses/themes/${id}`);
+      const dateQs = buildDateQuery(appliedRange);
+      const response = await api.post(
+        `/api/ai/responses/themes/${id}${dateQs ? `?${dateQs}` : ''}`
+      );
+      if (seq !== themesSeqRef.current) return;
       if (response.data.success) {
         setThemes(response.data.data.themes);
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to extract themes.');
+      if (seq !== themesSeqRef.current) return;
+      toast.error(err.response?.data?.message || 'Failed to extract themes.');
     } finally {
-      setGeneratingThemes(false);
+      if (seq === themesSeqRef.current) {
+        setGeneratingThemes(false);
+      }
     }
   };
 
   const handleCategorize = async () => {
+    const seq = ++categoriesSeqRef.current;
     setGeneratingCategories(true);
     try {
-      const response = await api.post(`/api/ai/responses/categorize/${id}`);
+      const dateQs = buildDateQuery(appliedRange);
+      const response = await api.post(
+        `/api/ai/responses/categorize/${id}${dateQs ? `?${dateQs}` : ''}`
+      );
+      if (seq !== categoriesSeqRef.current) return;
       if (response.data.success) {
         setCategories(response.data.data);
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to categorize responses.');
+      if (seq !== categoriesSeqRef.current) return;
+      toast.error(err.response?.data?.message || 'Failed to categorize responses.');
     } finally {
-      setGeneratingCategories(false);
+      if (seq === categoriesSeqRef.current) {
+        setGeneratingCategories(false);
+      }
     }
   };
 
@@ -400,7 +629,7 @@ const Responses = () => {
     <div className="flex-1">
       <div className="container mx-auto px-4 py-8 max-w-6xl">
         {/* Header */}
-        <div className="flex justify-between items-start mb-8">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4 mb-8">
           <div>
             <Link
               to="/dashboard"
@@ -411,15 +640,109 @@ const Responses = () => {
             <h1 className="text-3xl font-bold mb-2">{form?.title}</h1>
             <p className="opacity-70">{analytics?.totalResponses || 0} responses</p>
           </div>
-          <div className="flex gap-3">
-            <button onClick={() => handleExport('json')} className="btn btn-secondary">
-              <FiDownload /> Export JSON
+          <div className="flex flex-wrap gap-3">
+            <button
+              onClick={() => handleExport('json')}
+              disabled={exporting}
+              className="btn btn-secondary"
+            >
+              <FiDownload /> {exporting ? 'Exporting...' : 'Export JSON'}
             </button>
-            <button onClick={() => handleExport('csv')} className="btn btn-secondary">
-              <FiDownload /> Export CSV
+            <button
+              onClick={() => handleExport('csv')}
+              disabled={exporting}
+              className="btn btn-secondary"
+            >
+              <FiDownload /> {exporting ? 'Exporting...' : 'Export CSV'}
             </button>
           </div>
         </div>
+
+        {/* Date Range Filter */}
+        <form
+          onSubmit={handleApplyDateFilter}
+          aria-label="Filter responses by date range"
+          className="card p-4 mb-6 flex flex-wrap items-end gap-4"
+        >
+          <div className="flex flex-col gap-1 flex-1 min-w-[200px]">
+            <label htmlFor="responses-search" className="text-xs font-medium opacity-75">
+              Keyword search
+            </label>
+            <input
+              id="responses-search"
+              type="text"
+              value={searchInput}
+              maxLength={200}
+              placeholder="Search responses..."
+              onChange={(e) => setSearchInput(e.target.value)}
+              className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-stitch-primary theme-transition"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="responses-start-date" className="text-xs font-medium opacity-75">
+              Start date (UTC)
+            </label>
+            <input
+              id="responses-start-date"
+              type="date"
+              value={startDateInput}
+              onChange={(e) => {
+                setStartDateInput(e.target.value);
+                if (dateError) setDateError('');
+              }}
+              className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-stitch-primary theme-transition"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="responses-end-date" className="text-xs font-medium opacity-75">
+              End date (UTC)
+            </label>
+            <input
+              id="responses-end-date"
+              type="date"
+              value={endDateInput}
+              onChange={(e) => {
+                setEndDateInput(e.target.value);
+                if (dateError) setDateError('');
+              }}
+              className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-stitch-primary theme-transition"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="submit" className="btn btn-primary text-sm py-1.5 px-4">
+              Apply
+            </button>
+            {(appliedRange.startDate ||
+              appliedRange.endDate ||
+              appliedSearch ||
+              startDateInput ||
+              endDateInput ||
+              searchInput) && (
+              <button
+                type="button"
+                onClick={handleClearDateFilter}
+                className="btn btn-secondary text-sm py-1.5 px-4"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {(appliedRange.startDate || appliedRange.endDate) && (
+            <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium">
+              Filtered (UTC): {appliedRange.startDate || 'Any'} to {appliedRange.endDate || 'Any'}
+            </span>
+          )}
+          {appliedSearch && (
+            <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium">
+              Search: &ldquo;{appliedSearch}&rdquo;
+            </span>
+          )}
+          {dateError && (
+            <p role="alert" className="w-full text-xs text-red-600 dark:text-red-400">
+              {dateError}
+            </p>
+          )}
+        </form>
 
         {fetchError ? (
           <div className="card p-12 text-center border border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/10">
@@ -435,7 +758,7 @@ const Responses = () => {
             <button
               onClick={() => {
                 setLoading(true);
-                fetchData();
+                fetchData(appliedRange, appliedSearch);
               }}
               className="btn btn-primary"
             >
@@ -447,10 +770,21 @@ const Responses = () => {
             <div className="bg-gray-100 dark:bg-surface-elevated p-4 rounded-full mb-4">
               <FiBarChart2 className="w-8 h-8 opacity-50" />
             </div>
-            <h3 className="text-xl font-bold mb-2">No responses yet</h3>
-            <p className="opacity-70 max-w-sm mx-auto">
-              Share your form to start collecting responses and analyzing data.
+            <h3 className="text-xl font-bold mb-2">
+              {appliedRange.startDate || appliedRange.endDate || appliedSearch
+                ? 'No matching responses'
+                : 'No responses yet'}
+            </h3>
+            <p className="opacity-70 max-w-sm mx-auto mb-4">
+              {appliedRange.startDate || appliedRange.endDate || appliedSearch
+                ? 'Try adjusting or clearing your search or date filter to see more responses.'
+                : 'Share your form to start collecting responses and analyzing data.'}
             </p>
+            {(appliedRange.startDate || appliedRange.endDate || appliedSearch) && (
+              <button onClick={handleClearDateFilter} className="btn btn-secondary text-sm">
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -631,6 +965,56 @@ const Responses = () => {
               </div>
             </div>
 
+            {/* Response KPI Summary & Trend */}
+            {(() => {
+              const summaryTotal =
+                analytics?.summary?.totalResponses ??
+                analytics?.totalResponses ??
+                totalResponses ??
+                0;
+              const summaryCompleted = analytics?.summary?.completedResponses ?? summaryTotal;
+              const summaryRate =
+                analytics?.summary?.completionRate ?? (summaryTotal > 0 ? 100 : 0);
+              const timelineData = Array.isArray(analytics?.timeline) ? analytics.timeline : [];
+
+              return (
+                <>
+                  <div
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8"
+                    data-testid="analytics-kpi-cards"
+                  >
+                    <div className="card p-5">
+                      <p className="text-sm opacity-70 mb-1">Total Responses</p>
+                      <p className="text-3xl font-bold">{summaryTotal}</p>
+                    </div>
+                    <div className="card p-5">
+                      <p className="text-sm opacity-70 mb-1">Completed</p>
+                      <p className="text-3xl font-bold">{summaryCompleted}</p>
+                    </div>
+                    <div className="card p-5">
+                      <p className="text-sm opacity-70 mb-1">Completion Rate</p>
+                      <p className="text-3xl font-bold">{summaryRate}%</p>
+                    </div>
+                  </div>
+
+                  {timelineData.length > 0 && (
+                    <div className="card p-6 mb-8" data-testid="submissions-timeline-chart">
+                      <h3 className="text-lg font-bold mb-4">Submissions Over Time</h3>
+                      <ResponsiveContainer width="100%" height={240}>
+                        <BarChart data={timelineData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                          <XAxis dataKey="date" />
+                          <YAxis allowDecimals={false} />
+                          <Tooltip />
+                          <Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
             {/* Analytics Charts */}
             <h2 className="text-2xl font-bold mb-6">Analytics</h2>
             <div className="space-y-8">
@@ -644,35 +1028,266 @@ const Responses = () => {
             </div>
 
             {/* Individual Responses */}
-            <h2 className="text-2xl font-bold mt-12 mb-6">Individual Responses</h2>
-            <div className="space-y-4">
-              {responses.map((response, index) => (
-                <div key={response._id} className={`card p-6`}>
-                  <div className="flex justify-between items-center mb-4">
-                    <h3 className="font-bold">Response #{getResponseNumber(response, index)}</h3>
-                    <span className="text-sm opacity-70">
-                      {new Date(response.createdAt).toLocaleString()}
-                    </span>
+            <div className="flex flex-wrap items-center justify-between gap-4 mt-12 mb-6">
+              <h2 className="text-2xl font-bold">Individual Responses</h2>
+              <div className="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 p-1 bg-white dark:bg-surface-card">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('card')}
+                  aria-label="Card view"
+                  aria-pressed={viewMode === 'card'}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                    viewMode === 'card' ? 'bg-primary text-white' : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <FiGrid size={15} />
+                  <span>Cards</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  aria-label="Table view"
+                  aria-pressed={viewMode === 'table'}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                    viewMode === 'table' ? 'bg-primary text-white' : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <FiList size={15} />
+                  <span>Table</span>
+                </button>
+              </div>
+            </div>
+
+            {responses.length > 0 &&
+              (() => {
+                const visibleIds = responses.map((r) => r._id);
+                const allPageSelected =
+                  visibleIds.length > 0 && visibleIds.every((rid) => selectedIds.includes(rid));
+                const isMutating = Boolean(deletingResponseId) || bulkDeleting;
+
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4 p-3 rounded-xl border bg-white dark:bg-surface-card shadow-sm">
+                    <label className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allPageSelected}
+                        disabled={isMutating}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedIds(visibleIds);
+                          } else {
+                            setSelectedIds([]);
+                          }
+                        }}
+                        aria-label="Select all on page"
+                        className="rounded border-gray-300"
+                      />
+                      <span>Select all on page</span>
+                    </label>
+
+                    {selectedIds.length > 0 && (
+                      <div className="flex items-center gap-3">
+                        <span className="text-sm font-medium opacity-80">
+                          {selectedIds.length} selected
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => setSelectedIds([])}
+                          className="text-sm opacity-70 hover:opacity-100 underline disabled:opacity-50"
+                        >
+                          Clear selection
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => setBulkDeleteOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          <FiTrash2 size={14} />
+                          <span>Delete Selected ({selectedIds.length})</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <div className="space-y-3">
-                    {response.answers.map((answer, ansIndex) => (
-                      <div key={answer._id || getQuestionId(answer.questionId) || ansIndex}>
-                        <p className="font-medium text-sm opacity-70 mb-1">
-                          {answer.questionId?.label || 'Question'}
-                        </p>
-                        <div className="text-base">
-                          {renderAnswerContent(answer, response, id || form?._id)}
+                );
+              })()}
+
+            <div className="space-y-4">
+              {viewMode === 'table' ? (
+                <div className="card overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-gray-200 dark:border-gray-700 text-sm opacity-75">
+                        <th className="py-3 px-4 w-10">
+                          <span className="sr-only">Select</span>
+                        </th>
+                        <th className="py-3 px-4">#</th>
+                        <th className="py-3 px-4">Submitted</th>
+                        {(form?.questions || []).slice(0, 4).map((q) => (
+                          <th key={q._id || q.id} className="py-3 px-4 max-w-[200px] truncate">
+                            {q.label}
+                          </th>
+                        ))}
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {responses.map((response, index) => {
+                        const isSelected = selectedIds.includes(response._id);
+                        const isMutating = Boolean(deletingResponseId) || bulkDeleting;
+                        const tableQuestions = (form?.questions || []).slice(0, 4);
+
+                        return (
+                          <tr
+                            key={response._id}
+                            className="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/40"
+                          >
+                            <td className="py-3 px-4">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                disabled={isMutating}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedIds((prev) =>
+                                      prev.includes(response._id) ? prev : [...prev, response._id]
+                                    );
+                                  } else {
+                                    setSelectedIds((prev) =>
+                                      prev.filter((item) => item !== response._id)
+                                    );
+                                  }
+                                }}
+                                aria-label={`Select response #${getResponseNumber(response, index)}`}
+                                className="rounded border-gray-300"
+                              />
+                            </td>
+                            <td className="py-3 px-4 font-medium">
+                              #{getResponseNumber(response, index)}
+                            </td>
+                            <td className="py-3 px-4 text-sm opacity-70 whitespace-nowrap">
+                              {new Date(response.createdAt).toLocaleString()}
+                            </td>
+                            {tableQuestions.map((q) => {
+                              const qId = String(q._id || q.id);
+                              const ans = (response.answers || []).find(
+                                (a) => getQuestionId(a.questionId) === qId
+                              );
+                              return (
+                                <td key={qId} className="py-3 px-4 text-sm max-w-[220px] truncate">
+                                  {ans
+                                    ? renderAnswerContent(
+                                        ans,
+                                        response,
+                                        id || form?._id,
+                                        setPreviewFile
+                                      )
+                                    : '—'}
+                                </td>
+                              );
+                            })}
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                onClick={() => {
+                                  if (isMutating) return;
+                                  setPendingDeleteResponseId(response._id);
+                                }}
+                                className="inline-flex items-center gap-1 text-sm text-red-600 hover:text-red-700 disabled:opacity-50 dark:text-red-400 dark:hover:text-red-300"
+                                aria-label={`Delete response #${getResponseNumber(response, index)}`}
+                              >
+                                <FiTrash2 size={15} />
+                                <span>
+                                  {deletingResponseId === response._id ? 'Deleting...' : 'Delete'}
+                                </span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                responses.map((response, index) => {
+                  const isSelected = selectedIds.includes(response._id);
+                  const isMutating = Boolean(deletingResponseId) || bulkDeleting;
+
+                  return (
+                    <div key={response._id} className={`card p-6`}>
+                      <div className="flex justify-between items-center mb-4">
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={isMutating}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedIds((prev) =>
+                                  prev.includes(response._id) ? prev : [...prev, response._id]
+                                );
+                              } else {
+                                setSelectedIds((prev) =>
+                                  prev.filter((item) => item !== response._id)
+                                );
+                              }
+                            }}
+                            aria-label={`Select response #${getResponseNumber(response, index)}`}
+                            className="rounded border-gray-300"
+                          />
+                          <h3 className="font-bold">
+                            Response #{getResponseNumber(response, index)}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm opacity-70">
+                            {new Date(response.createdAt).toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isMutating}
+                            onClick={() => {
+                              if (isMutating) return;
+                              setPendingDeleteResponseId(response._id);
+                            }}
+                            className="inline-flex items-center gap-1 text-sm text-red-600 hover:text-red-700 disabled:opacity-50 dark:text-red-400 dark:hover:text-red-300"
+                            aria-label={`Delete response #${getResponseNumber(response, index)}`}
+                          >
+                            <FiTrash2 size={15} />
+                            <span>
+                              {deletingResponseId === response._id ? 'Deleting...' : 'Delete'}
+                            </span>
+                          </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                      <div className="space-y-3">
+                        {response.answers.map((answer, ansIndex) => (
+                          <div key={answer._id || getQuestionId(answer.questionId) || ansIndex}>
+                            <p className="font-medium text-sm opacity-70 mb-1">
+                              {answer.questionId?.label || 'Question'}
+                            </p>
+                            <div className="text-base">
+                              {renderAnswerContent(
+                                answer,
+                                response,
+                                id || form?._id,
+                                setPreviewFile
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
 
               {totalPages > 1 && (
                 <div className="flex justify-between items-center mt-8 p-4 bg-white dark:bg-surface-card rounded-xl border shadow-sm">
                   <button
-                    disabled={page === 1}
+                    disabled={page === 1 || Boolean(deletingResponseId) || bulkDeleting}
                     onClick={() => fetchResponses(page - 1)}
                     className="btn btn-secondary"
                   >
@@ -682,7 +1297,7 @@ const Responses = () => {
                     Page {page} of {totalPages}
                   </span>
                   <button
-                    disabled={page === totalPages}
+                    disabled={page === totalPages || Boolean(deletingResponseId) || bulkDeleting}
                     onClick={() => fetchResponses(page + 1)}
                     className="btn btn-secondary"
                   >
@@ -694,6 +1309,56 @@ const Responses = () => {
           </>
         )}
       </div>
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteResponseId)}
+        title="Delete Response"
+        description="Delete this response? This action cannot be undone."
+        confirmLabel="Delete"
+        isLoading={Boolean(deletingResponseId)}
+        onConfirm={async () => {
+          if (!pendingDeleteResponseId || deletingResponseId) return;
+          const targetId = pendingDeleteResponseId;
+          setDeletingResponseId(targetId);
+          try {
+            await api.delete(`/api/responses/${id}/${targetId}`);
+            toast.success('Response deleted');
+            setPendingDeleteResponseId(null);
+            await refreshAfterDeletion(1);
+          } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to delete response.');
+          } finally {
+            setDeletingResponseId(null);
+          }
+        }}
+        onCancel={() => !deletingResponseId && setPendingDeleteResponseId(null)}
+      />
+      <ConfirmDialog
+        isOpen={bulkDeleteOpen}
+        title="Delete Selected Responses"
+        description={`Delete ${selectedIds.length} selected response${selectedIds.length === 1 ? '' : 's'}? This action cannot be undone.`}
+        confirmLabel="Delete Selected"
+        isLoading={bulkDeleting}
+        onConfirm={async () => {
+          if (selectedIds.length === 0 || bulkDeleting) return;
+          const targetIds = [...selectedIds];
+          setBulkDeleting(true);
+          try {
+            const res = await api.post(`/api/responses/${id}/bulk-delete`, {
+              responseIds: targetIds
+            });
+            const deletedCount = res.data?.data?.deletedCount ?? targetIds.length;
+            toast.success(`${deletedCount} response${deletedCount === 1 ? '' : 's'} deleted`);
+            setBulkDeleteOpen(false);
+            await refreshAfterDeletion(deletedCount);
+          } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to delete selected responses.');
+          } finally {
+            setBulkDeleting(false);
+          }
+        }}
+        onCancel={() => !bulkDeleting && setBulkDeleteOpen(false)}
+      />
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 };

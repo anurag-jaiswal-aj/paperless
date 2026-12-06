@@ -4,9 +4,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import quiescenceRoutes from '../routes/quiescenceRoutes.js';
-import BackupLease, {
-  BACKUP_LEASE_SINGLETON_ID
-} from '../models/backupLease.js';
+import BackupLease, { BACKUP_LEASE_SINGLETON_ID } from '../models/backupLease.js';
 
 describe('QuiescenceController & API Hardening Suite', () => {
   let mongod;

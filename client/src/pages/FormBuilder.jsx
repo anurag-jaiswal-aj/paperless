@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { DragDropContext, Draggable } from 'react-beautiful-dnd';
 import { StrictModeDroppable } from '../components/StrictModeDroppable';
@@ -13,9 +13,30 @@ import {
   setLoading
 } from '../store/formSlice';
 import api from '../utils/api';
-import { FiPlus, FiTrash2, FiMove, FiZap } from 'react-icons/fi';
+import {
+  DEFAULT_FORM_THEME,
+  isValidHexColor,
+  isValidHttpsLogoUrl,
+  sanitizeFormTheme,
+  getPublicFormThemeStyle
+} from '../utils/formTheme';
+import {
+  FiPlus,
+  FiTrash2,
+  FiMove,
+  FiZap,
+  FiArrowLeft,
+  FiEye,
+  FiShare2,
+  FiBarChart2,
+  FiSettings,
+  FiGlobe
+} from 'react-icons/fi';
 import Loader from '../components/Loader';
 import CustomSelect from '../components/CustomSelect';
+import ConfirmDialog from '../components/ConfirmDialog';
+import WebhookManager from '../components/WebhookManager';
+import { useToast } from '../context/ToastContext';
 
 const QUESTION_TYPES = [
   { value: 'short_text', label: 'Short Text' },
@@ -32,10 +53,28 @@ const QUESTION_TYPES = [
 
 const MAX_OCC_RETRIES = 3;
 
+export const toLocalDateTimeInputValue = (value) => {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+export const fromLocalDateTimeInputValue = (value) => {
+  if (!value || typeof value !== 'string' || value.trim() === '') return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+};
+
 const FormBuilder = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const toast = useToast();
+  const [pendingDeleteQuestionId, setPendingDeleteQuestionId] = useState(null);
+  const [deletingQuestion, setDeletingQuestion] = useState(false);
   const { currentForm, questions, loading } = useSelector((state) => state.forms);
   const questionsRef = useRef(questions);
   useEffect(() => {
@@ -57,6 +96,20 @@ const FormBuilder = () => {
   const formPendingTimerRef = useRef(null);
 
   const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'error' | 'unsaved'
+  const [showSettings, setShowSettings] = useState(false);
+  const [showWebhooks, setShowWebhooks] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsData, setSettingsData] = useState({
+    confirmationTitle: 'Response Submitted!',
+    confirmationMessage: 'Thank you for completing this form. Your response has been recorded.',
+    maxResponses: '',
+    opensAt: '',
+    closesAt: '',
+    closedMessage: 'This form is no longer accepting responses.',
+    notifyOnSubmission: true,
+    theme: { ...DEFAULT_FORM_THEME }
+  });
   const questionVersionsRef = useRef({});
   const formVersionRef = useRef(undefined);
   const questionConflictRetriesRef = useRef({});
@@ -77,15 +130,67 @@ const FormBuilder = () => {
   const questionPendingUpdatesRef = useRef({});
   const deletedQuestionsRef = useRef(new Set());
 
+  const [addingQuestion, setAddingQuestion] = useState(false);
+  const addingQuestionRef = useRef(false);
   const [showAIModal, setShowAIModal] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const aiLoadingRef = useRef(false);
   const [showImproveModal, setShowImproveModal] = useState(false);
   const [improveTarget, setImproveTarget] = useState(null);
   const [improvements, setImprovements] = useState(null);
   const [showConsultantModal, setShowConsultantModal] = useState(false);
   const [consultantData, setConsultantData] = useState(null);
   const [proposedQuestions, setProposedQuestions] = useState([]);
+  const aiTopicInputRef = useRef(null);
+  const aiModalPanelRef = useRef(null);
+  const improveModalPanelRef = useRef(null);
+  const consultantModalPanelRef = useRef(null);
+  const lastFocusedBeforeModalRef = useRef(null);
+  const wasAnyAIModalOpenRef = useRef(false);
+
+  useEffect(() => {
+    aiLoadingRef.current = aiLoading;
+  }, [aiLoading]);
+
+  useEffect(() => {
+    const isAnyOpen = showAIModal || showImproveModal || showConsultantModal;
+    if (isAnyOpen) {
+      if (!wasAnyAIModalOpenRef.current) {
+        lastFocusedBeforeModalRef.current = document.activeElement;
+        wasAnyAIModalOpenRef.current = true;
+      }
+      if (showAIModal) {
+        if (aiTopicInputRef.current) {
+          aiTopicInputRef.current.focus();
+        } else {
+          aiModalPanelRef.current?.focus();
+        }
+      } else if (showImproveModal) {
+        improveModalPanelRef.current?.focus();
+      } else if (showConsultantModal) {
+        consultantModalPanelRef.current?.focus();
+      }
+
+      const handleKeyDown = (e) => {
+        if (e.key !== 'Escape' || aiLoadingRef.current) return;
+        if (showAIModal) {
+          setShowAIModal(false);
+        } else if (showImproveModal) {
+          setShowImproveModal(false);
+          setImproveTarget(null);
+          setImprovements(null);
+        } else if (showConsultantModal) {
+          setShowConsultantModal(false);
+        }
+      };
+      document.addEventListener('keydown', handleKeyDown);
+      return () => document.removeEventListener('keydown', handleKeyDown);
+    } else if (wasAnyAIModalOpenRef.current) {
+      wasAnyAIModalOpenRef.current = false;
+      lastFocusedBeforeModalRef.current?.focus?.();
+    }
+  }, [showAIModal, showImproveModal, showConsultantModal]);
 
   const checkIfAllSaved = useCallback(() => {
     const hasPendingQuestions = Object.values(questionPendingUpdatesRef.current).some(
@@ -113,6 +218,22 @@ const FormBuilder = () => {
           formVersionRef.current = loadedForm.version;
         }
 
+        if (loadedForm?.settings || loadedForm?.theme) {
+          const s = loadedForm.settings || {};
+          setSettingsData({
+            confirmationTitle: s.confirmationTitle ?? 'Response Submitted!',
+            confirmationMessage:
+              s.confirmationMessage ??
+              'Thank you for completing this form. Your response has been recorded.',
+            maxResponses: s.maxResponses != null ? String(s.maxResponses) : '',
+            opensAt: toLocalDateTimeInputValue(s.opensAt),
+            closesAt: toLocalDateTimeInputValue(s.closesAt),
+            closedMessage: s.closedMessage ?? 'This form is no longer accepting responses.',
+            notifyOnSubmission: s.notifyOnSubmission !== false,
+            theme: sanitizeFormTheme(loadedForm.theme)
+          });
+        }
+
         if (Array.isArray(response.data.data.questions)) {
           response.data.data.questions.forEach((q) => {
             if (q.version !== undefined) {
@@ -138,10 +259,10 @@ const FormBuilder = () => {
         setSaveStatus('saved');
       }
     } catch (err) {
-      alert('Failed to load form');
+      toast.error('Failed to load form');
       navigate('/dashboard');
     }
-  }, [dispatch, id, navigate]);
+  }, [dispatch, id, navigate, toast]);
 
   useEffect(() => {
     const handleBeforeUnload = (e) => {
@@ -301,11 +422,11 @@ const FormBuilder = () => {
 
         if (isMountedRef.current) {
           setSaveStatus('error');
-          alert(err.response?.data?.message || 'Failed to update question');
+          toast.error(err.response?.data?.message || 'Failed to update question');
         }
       }
     },
-    [id, dispatch, checkIfAllSaved]
+    [id, dispatch, checkIfAllSaved, toast]
   );
 
   const flushAllPendingQuestionUpdates = useCallback(async () => {
@@ -460,7 +581,7 @@ const FormBuilder = () => {
         };
 
         setSaveStatus('error');
-        alert(err.response?.data?.message || 'Failed to update form');
+        toast.error(err.response?.data?.message || 'Failed to update form');
       }
     }
   }, [id, dispatch, checkIfAllSaved]);
@@ -493,6 +614,7 @@ const FormBuilder = () => {
       formPendingTimerRef.current = null;
     }
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchFormData();
 
     return () => {
@@ -591,7 +713,7 @@ const FormBuilder = () => {
           formDataRef.current = reverted;
           return reverted;
         });
-        alert(err.response?.data?.message || 'Failed to update form status');
+        toast.error(err.response?.data?.message || 'Failed to update form status');
       }
     }
   };
@@ -748,11 +870,11 @@ const FormBuilder = () => {
           };
 
           setSaveStatus('error');
-          alert(err.response?.data?.message || 'Failed to update question');
+          toast.error(err.response?.data?.message || 'Failed to update question');
         }
       }
     },
-    [id, dispatch, flushQuestionUpdate, checkIfAllSaved]
+    [id, dispatch, flushQuestionUpdate, checkIfAllSaved, toast]
   );
 
   const handleRetry = useCallback(() => {
@@ -764,16 +886,19 @@ const FormBuilder = () => {
   }, [flushAllPendingQuestionUpdates, flushFormUpdate]);
 
   const handleAddQuestion = async (questionData = null) => {
-    await flushAllPendingQuestionUpdates();
-
-    const newQuestion = questionData || {
-      type: 'short_text',
-      label: 'Untitled Question',
-      required: false,
-      options: []
-    };
-
+    if (addingQuestionRef.current) return;
+    addingQuestionRef.current = true;
+    setAddingQuestion(true);
     try {
+      await flushAllPendingQuestionUpdates();
+
+      const newQuestion = questionData || {
+        type: 'short_text',
+        label: 'Untitled Question',
+        required: false,
+        options: []
+      };
+
       const response = await api.post(`/api/forms/${id}/questions`, newQuestion);
       if (response.data.success) {
         const createdQ = response.data.data;
@@ -784,12 +909,21 @@ const FormBuilder = () => {
         dispatch(addQuestion(createdQ));
       }
     } catch (err) {
-      alert('Failed to add question');
+      toast.error('Failed to add question');
+    } finally {
+      addingQuestionRef.current = false;
+      setAddingQuestion(false);
     }
   };
 
-  const handleDeleteQuestion = async (questionId) => {
-    if (!confirm('Delete this question?')) return;
+  const handleDeleteQuestion = (questionId) => {
+    setPendingDeleteQuestionId(questionId);
+  };
+
+  const confirmDeleteQuestion = async () => {
+    const questionId = pendingDeleteQuestionId;
+    if (!questionId || deletingQuestion || deletedQuestionsRef.current.has(questionId)) return;
+    setDeletingQuestion(true);
 
     // Cancel pending timers and delete pending updates for questionId
     if (questionPendingTimersRef.current[questionId]) {
@@ -806,9 +940,13 @@ const FormBuilder = () => {
     try {
       await api.delete(`/api/forms/${id}/questions/${questionId}`);
       dispatch(removeQuestion(questionId));
+      toast.success('Question deleted');
+      setPendingDeleteQuestionId(null);
     } catch (err) {
       deletedQuestionsRef.current.delete(questionId);
-      alert('Failed to delete question');
+      toast.error('Failed to delete question');
+    } finally {
+      setDeletingQuestion(false);
     }
   };
 
@@ -833,14 +971,15 @@ const FormBuilder = () => {
       }));
       await api.put(`/api/forms/${id}/questions/reorder`, { questionOrders });
     } catch (err) {
-      alert('Failed to reorder questions');
+      toast.error('Failed to reorder questions');
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       fetchFormData(); // Revert on error
     }
   };
 
   const handleAISuggest = async () => {
     if (!aiTopic.trim()) {
-      alert('Please enter a topic');
+      toast.warning('Please enter a topic');
       return;
     }
 
@@ -852,7 +991,9 @@ const FormBuilder = () => {
         setProposedQuestions(response.data.data);
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'AI generation failed. Please check your API key.');
+      toast.error(
+        err.response?.data?.message || 'AI generation failed. Please check your API key.'
+      );
     } finally {
       setAiLoading(false);
     }
@@ -868,7 +1009,7 @@ const FormBuilder = () => {
       setAiTopic('');
       setProposedQuestions([]);
     } catch (err) {
-      alert('Failed to accept proposed questions');
+      toast.error('Failed to accept proposed questions');
     } finally {
       setAiLoading(false);
     }
@@ -895,7 +1036,7 @@ const FormBuilder = () => {
         setImprovements(response.data.data);
       }
     } catch (err) {
-      alert('Failed to improve writing');
+      toast.error('Failed to improve writing');
       setShowImproveModal(false);
     } finally {
       setAiLoading(false);
@@ -955,9 +1096,97 @@ const FormBuilder = () => {
       }
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.message || 'Failed to run consultant');
+      toast.error(err.response?.data?.message || 'Failed to run consultant');
+      setShowConsultantModal(false);
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    if (formData.status !== 'published') {
+      toast.error(
+        formData.status === 'draft'
+          ? 'Form is currently a draft. Publish it before sharing.'
+          : 'Form is closed and not accepting responses.'
+      );
+      return;
+    }
+    const shareUrl = `${window.location.origin}/form/${id}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success('Share link copied to clipboard');
+    } catch {
+      toast.error('Failed to copy link');
+    }
+  };
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    if (savingSettings) return;
+    setSettingsError('');
+
+    let parsedMax = null;
+    if (settingsData.maxResponses !== '') {
+      const n = Number(settingsData.maxResponses);
+      if (!Number.isInteger(n) || n < 1) {
+        setSettingsError('Maximum responses must be a positive whole number (at least 1).');
+        return;
+      }
+      parsedMax = n;
+    }
+
+    const opensAtIso = fromLocalDateTimeInputValue(settingsData.opensAt);
+    const closesAtIso = fromLocalDateTimeInputValue(settingsData.closesAt);
+    if (opensAtIso && closesAtIso && new Date(opensAtIso) >= new Date(closesAtIso)) {
+      setSettingsError('Opening date/time must be earlier than closing date/time.');
+      return;
+    }
+
+    const themeInput = settingsData.theme || DEFAULT_FORM_THEME;
+    if (themeInput.accentColor && !isValidHexColor(themeInput.accentColor)) {
+      setSettingsError('Accent color must be a valid 6-digit hex color (e.g. #111827).');
+      return;
+    }
+    if (themeInput.backgroundColor && !isValidHexColor(themeInput.backgroundColor)) {
+      setSettingsError('Background color must be a valid 6-digit hex color (e.g. #f9fafb).');
+      return;
+    }
+    if (themeInput.logoUrl && !isValidHttpsLogoUrl(themeInput.logoUrl)) {
+      setSettingsError('Logo URL must be a valid https:// URL.');
+      return;
+    }
+
+    setSavingSettings(true);
+    try {
+      const res = await api.put(`/api/forms/${id}/settings`, {
+        version: formVersionRef.current,
+        confirmationTitle: settingsData.confirmationTitle,
+        confirmationMessage: settingsData.confirmationMessage,
+        maxResponses: parsedMax,
+        opensAt: opensAtIso,
+        closesAt: closesAtIso,
+        closedMessage: settingsData.closedMessage,
+        notifyOnSubmission: settingsData.notifyOnSubmission,
+        theme: {
+          accentColor: themeInput.accentColor.trim(),
+          backgroundColor: themeInput.backgroundColor.trim(),
+          headerText: themeInput.headerText.trim(),
+          logoUrl: themeInput.logoUrl.trim()
+        }
+      });
+      if (res?.data?.success && res.data?.data) {
+        if (res.data.data.version !== undefined) {
+          formVersionRef.current = res.data.data.version;
+        }
+        toast.success('Form settings saved');
+      }
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to save settings';
+      setSettingsError(msg);
+      toast.error(msg);
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -968,6 +1197,398 @@ const FormBuilder = () => {
           <Loader size="lg" />
         ) : (
           <>
+            {/* Top Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <Link
+                to="/dashboard"
+                className="inline-flex items-center gap-1.5 text-sm opacity-75 hover:opacity-100"
+              >
+                <FiArrowLeft /> Back to Dashboard
+              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/form/${id}?preview=true`)}
+                  className="btn btn-secondary text-sm py-1.5 px-3"
+                >
+                  <FiEye /> Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyShareLink}
+                  className="btn btn-secondary text-sm py-1.5 px-3"
+                >
+                  <FiShare2 /> Copy Link
+                </button>
+                <Link to={`/responses/${id}`} className="btn btn-secondary text-sm py-1.5 px-3">
+                  <FiBarChart2 /> Responses
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setShowSettings((prev) => !prev)}
+                  aria-expanded={showSettings}
+                  className={`btn text-sm py-1.5 px-3 ${showSettings ? 'btn-primary' : 'btn-secondary'}`}
+                >
+                  <FiSettings /> Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowWebhooks((prev) => !prev)}
+                  aria-expanded={showWebhooks}
+                  className={`btn text-sm py-1.5 px-3 ${showWebhooks ? 'btn-primary' : 'btn-secondary'}`}
+                >
+                  <FiGlobe /> Webhooks
+                </button>
+              </div>
+            </div>
+
+            {/* Form Settings Panel */}
+            {showSettings && (
+              <form
+                onSubmit={handleSaveSettings}
+                aria-label="Form Settings"
+                className="card p-6 mb-6 space-y-4 border border-gray-200 dark:border-border-default"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-bold">Form Settings</h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettings(false)}
+                    className="text-sm opacity-70 hover:opacity-100"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {settingsError && (
+                  <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                    {settingsError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="settings-confirmation-title"
+                      className="text-xs font-medium opacity-75"
+                    >
+                      Confirmation Title
+                    </label>
+                    <input
+                      id="settings-confirmation-title"
+                      type="text"
+                      maxLength={200}
+                      value={settingsData.confirmationTitle}
+                      onChange={(e) =>
+                        setSettingsData((prev) => ({ ...prev, confirmationTitle: e.target.value }))
+                      }
+                      className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="settings-max-responses"
+                      className="text-xs font-medium opacity-75"
+                    >
+                      Maximum Responses (blank = unlimited)
+                    </label>
+                    <input
+                      id="settings-max-responses"
+                      type="number"
+                      min={1}
+                      value={settingsData.maxResponses}
+                      onChange={(e) =>
+                        setSettingsData((prev) => ({ ...prev, maxResponses: e.target.value }))
+                      }
+                      placeholder="Unlimited"
+                      className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="settings-confirmation-message"
+                    className="text-xs font-medium opacity-75"
+                  >
+                    Confirmation Message
+                  </label>
+                  <textarea
+                    id="settings-confirmation-message"
+                    rows={2}
+                    maxLength={1000}
+                    value={settingsData.confirmationMessage}
+                    onChange={(e) =>
+                      setSettingsData((prev) => ({ ...prev, confirmationMessage: e.target.value }))
+                    }
+                    className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="settings-opens-at" className="text-xs font-medium opacity-75">
+                      Opens At (optional)
+                    </label>
+                    <input
+                      id="settings-opens-at"
+                      type="datetime-local"
+                      value={settingsData.opensAt}
+                      onChange={(e) =>
+                        setSettingsData((prev) => ({ ...prev, opensAt: e.target.value }))
+                      }
+                      className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="settings-closes-at" className="text-xs font-medium opacity-75">
+                      Closes At (optional)
+                    </label>
+                    <input
+                      id="settings-closes-at"
+                      type="datetime-local"
+                      value={settingsData.closesAt}
+                      onChange={(e) =>
+                        setSettingsData((prev) => ({ ...prev, closesAt: e.target.value }))
+                      }
+                      className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="settings-closed-message"
+                    className="text-xs font-medium opacity-75"
+                  >
+                    Closed / Unavailable Message
+                  </label>
+                  <input
+                    id="settings-closed-message"
+                    type="text"
+                    maxLength={500}
+                    value={settingsData.closedMessage}
+                    onChange={(e) =>
+                      setSettingsData((prev) => ({ ...prev, closedMessage: e.target.value }))
+                    }
+                    className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                  />
+                </div>
+
+                {/* Theme & Branding Section */}
+                <div className="border-t border-gray-200 dark:border-border-default pt-4 mt-2 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-semibold">Theme & Branding</h4>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettingsData((prev) => ({
+                          ...prev,
+                          theme: { ...DEFAULT_FORM_THEME }
+                        }))
+                      }
+                      className="text-xs underline opacity-75 hover:opacity-100"
+                    >
+                      Reset Theme
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="theme-accent-color"
+                        className="text-xs font-medium opacity-75"
+                      >
+                        Accent Color (#RRGGBB)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label="Accent color picker"
+                          value={
+                            isValidHexColor(settingsData.theme?.accentColor)
+                              ? settingsData.theme.accentColor
+                              : '#111827'
+                          }
+                          onChange={(e) =>
+                            setSettingsData((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, accentColor: e.target.value }
+                            }))
+                          }
+                          className="h-9 w-10 rounded border border-gray-200 dark:border-border-default cursor-pointer bg-transparent"
+                        />
+                        <input
+                          id="theme-accent-color"
+                          type="text"
+                          placeholder="#111827"
+                          maxLength={7}
+                          value={settingsData.theme?.accentColor || ''}
+                          onChange={(e) =>
+                            setSettingsData((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, accentColor: e.target.value }
+                            }))
+                          }
+                          className="flex-1 px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="theme-background-color"
+                        className="text-xs font-medium opacity-75"
+                      >
+                        Background Color (#RRGGBB)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label="Background color picker"
+                          value={
+                            isValidHexColor(settingsData.theme?.backgroundColor)
+                              ? settingsData.theme.backgroundColor
+                              : '#f9fafb'
+                          }
+                          onChange={(e) =>
+                            setSettingsData((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, backgroundColor: e.target.value }
+                            }))
+                          }
+                          className="h-9 w-10 rounded border border-gray-200 dark:border-border-default cursor-pointer bg-transparent"
+                        />
+                        <input
+                          id="theme-background-color"
+                          type="text"
+                          placeholder="#f9fafb"
+                          maxLength={7}
+                          value={settingsData.theme?.backgroundColor || ''}
+                          onChange={(e) =>
+                            setSettingsData((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, backgroundColor: e.target.value }
+                            }))
+                          }
+                          className="flex-1 px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="theme-header-text" className="text-xs font-medium opacity-75">
+                        Header Banner Text (optional)
+                      </label>
+                      <input
+                        id="theme-header-text"
+                        type="text"
+                        maxLength={200}
+                        placeholder="e.g. Acme Corp Survey"
+                        value={settingsData.theme?.headerText || ''}
+                        onChange={(e) =>
+                          setSettingsData((prev) => ({
+                            ...prev,
+                            theme: { ...prev.theme, headerText: e.target.value }
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="theme-logo-url" className="text-xs font-medium opacity-75">
+                        Logo URL (https:// only)
+                      </label>
+                      <input
+                        id="theme-logo-url"
+                        type="url"
+                        maxLength={2048}
+                        placeholder="https://example.com/logo.png"
+                        value={settingsData.theme?.logoUrl || ''}
+                        onChange={(e) =>
+                          setSettingsData((prev) => ({
+                            ...prev,
+                            theme: { ...prev.theme, logoUrl: e.target.value }
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live Theme Preview */}
+                  {(() => {
+                    const { safeTheme, themeStyle } = getPublicFormThemeStyle(settingsData.theme);
+                    return (
+                      <div
+                        data-testid="theme-live-preview"
+                        className="p-4 rounded-lg border border-gray-200 dark:border-border-default"
+                        style={{
+                          ...themeStyle,
+                          backgroundColor: themeStyle['--form-bg'] || undefined
+                        }}
+                      >
+                        <div
+                          className="card p-4 border-t-4"
+                          style={{
+                            borderTopColor: themeStyle['--form-accent'] || undefined
+                          }}
+                        >
+                          <div className="flex items-center gap-3">
+                            {safeTheme.logoUrl && (
+                              <img
+                                src={safeTheme.logoUrl}
+                                alt="Theme logo preview"
+                                className="h-8 w-8 object-contain rounded"
+                              />
+                            )}
+                            <div>
+                              {safeTheme.headerText && (
+                                <p className="text-xs font-medium opacity-75">
+                                  {safeTheme.headerText}
+                                </p>
+                              )}
+                              <p className="text-sm font-semibold">
+                                {formData.title || 'Untitled Form'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settingsData.notifyOnSubmission}
+                      onChange={(e) =>
+                        setSettingsData((prev) => ({
+                          ...prev,
+                          notifyOnSubmission: e.target.checked
+                        }))
+                      }
+                      className="w-4 h-4 rounded"
+                    />
+                    <span>Email me when a new response is submitted</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="btn btn-primary text-sm py-1.5 px-4"
+                  >
+                    {savingSettings ? 'Saving...' : 'Save Settings'}
+                  </button>
+                </div>
+              </form>
+            )}
+            {/* Webhooks Panel */}
+            {showWebhooks && <WebhookManager formId={id} />}
             {/* Form Header */}
             <div className="card p-6 mb-6">
               <div className="flex gap-2 items-start w-full mb-4">
@@ -978,6 +1599,7 @@ const FormBuilder = () => {
                   onBlur={handleFormBlur}
                   className="text-3xl font-bold w-full bg-transparent border-none focus:outline-none theme-transition flex-1"
                   placeholder="Form Title"
+                  aria-label="Form title"
                 />
                 <button
                   onClick={() => handleImproveWording('title', formData.title)}
@@ -995,6 +1617,7 @@ const FormBuilder = () => {
                   rows={2}
                   className="w-full opacity-70 bg-transparent border-none focus:outline-none theme-transition resize-none flex-1"
                   placeholder="Form description (optional)"
+                  aria-label="Form description"
                 />
                 <button
                   onClick={() => handleImproveWording('description', formData.description)}
@@ -1094,6 +1717,7 @@ const FormBuilder = () => {
                                     onBlur={() => flushQuestionUpdate(question._id)}
                                     className="text-lg font-medium w-full bg-transparent focus:outline-none theme-transition flex-1"
                                     placeholder="Question text"
+                                    aria-label={`Question ${index + 1} text`}
                                   />
                                   <button
                                     onClick={() =>
@@ -1113,9 +1737,21 @@ const FormBuilder = () => {
                                         ? 'multiple_choice'
                                         : question.type
                                     }
-                                    onChange={(val) =>
-                                      handleImmediateQuestionUpdate(question._id, { type: val })
-                                    }
+                                    onChange={(val) => {
+                                      const updates = { type: val };
+                                      if (
+                                        !['number', 'short_text', 'long_text', 'email'].includes(
+                                          val
+                                        )
+                                      ) {
+                                        updates.validation = {};
+                                      } else if (val === 'number' && question.type !== 'number') {
+                                        updates.validation = {};
+                                      } else if (val !== 'number' && question.type === 'number') {
+                                        updates.validation = {};
+                                      }
+                                      handleImmediateQuestionUpdate(question._id, updates);
+                                    }}
                                     options={QUESTION_TYPES}
                                   />
 
@@ -1134,7 +1770,9 @@ const FormBuilder = () => {
                                   </label>
 
                                   <button
+                                    type="button"
                                     onClick={() => handleDeleteQuestion(question._id)}
+                                    aria-label={`Delete question ${index + 1}`}
                                     className="ml-auto text-red-600 hover:opacity-70 transition"
                                   >
                                     <FiTrash2 />
@@ -1199,7 +1837,7 @@ const FormBuilder = () => {
                                             })
                                           }
                                           onBlur={() => flushQuestionUpdate(question._id)}
-                                          className="input px-2 py-1 text-black w-24 h-8 text-sm"
+                                          className="input px-2 py-1 w-24 h-8 text-sm"
                                         />
                                       </>
                                     )}
@@ -1231,6 +1869,7 @@ const FormBuilder = () => {
                                           placeholder={`Option ${optIndex + 1}`}
                                         />
                                         <button
+                                          type="button"
                                           onClick={() => {
                                             const newOptions = question.options.filter(
                                               (_, i) => i !== optIndex
@@ -1239,6 +1878,7 @@ const FormBuilder = () => {
                                               options: newOptions
                                             });
                                           }}
+                                          aria-label={`Delete option ${optIndex + 1}`}
                                           className="text-red-600 hover:opacity-70"
                                         >
                                           <FiTrash2 size={14} />
@@ -1258,6 +1898,134 @@ const FormBuilder = () => {
                                     </button>
                                   </div>
                                 )}
+
+                                {['number', 'short_text', 'long_text', 'email'].includes(
+                                  question.type
+                                ) && (
+                                  <div className="mt-4 pt-3 border-t border-gray-200 dark:border-border-subtle">
+                                    <p className="text-xs font-medium text-gray-500 dark:text-text-muted mb-2">
+                                      Validation Rules
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                      {question.type === 'number' ? (
+                                        <>
+                                          <label className="flex flex-col gap-1 text-xs text-gray-600 dark:text-text-secondary">
+                                            <span>Min</span>
+                                            <input
+                                              type="number"
+                                              aria-label="Min value"
+                                              value={question.validation?.min ?? ''}
+                                              onChange={(e) => {
+                                                const raw = e.target.value;
+                                                const nextValidation = {
+                                                  ...(question.validation || {}),
+                                                  min: raw === '' ? undefined : Number(raw)
+                                                };
+                                                handleDebouncedQuestionUpdate(question._id, {
+                                                  validation: nextValidation
+                                                });
+                                              }}
+                                              onBlur={() => flushQuestionUpdate(question._id)}
+                                              placeholder="No min"
+                                              className="px-2.5 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none theme-transition"
+                                            />
+                                          </label>
+                                          <label className="flex flex-col gap-1 text-xs text-gray-600 dark:text-text-secondary">
+                                            <span>Max</span>
+                                            <input
+                                              type="number"
+                                              aria-label="Max value"
+                                              value={question.validation?.max ?? ''}
+                                              onChange={(e) => {
+                                                const raw = e.target.value;
+                                                const nextValidation = {
+                                                  ...(question.validation || {}),
+                                                  max: raw === '' ? undefined : Number(raw)
+                                                };
+                                                handleDebouncedQuestionUpdate(question._id, {
+                                                  validation: nextValidation
+                                                });
+                                              }}
+                                              onBlur={() => flushQuestionUpdate(question._id)}
+                                              placeholder="No max"
+                                              className="px-2.5 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none theme-transition"
+                                            />
+                                          </label>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <label className="flex flex-col gap-1 text-xs text-gray-600 dark:text-text-secondary">
+                                            <span>Min Length</span>
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              aria-label="Min length"
+                                              value={question.validation?.minLength ?? ''}
+                                              onChange={(e) => {
+                                                const raw = e.target.value;
+                                                const nextValidation = {
+                                                  ...(question.validation || {}),
+                                                  minLength: raw === '' ? undefined : Number(raw)
+                                                };
+                                                handleDebouncedQuestionUpdate(question._id, {
+                                                  validation: nextValidation
+                                                });
+                                              }}
+                                              onBlur={() => flushQuestionUpdate(question._id)}
+                                              placeholder="No min"
+                                              className="px-2.5 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none theme-transition"
+                                            />
+                                          </label>
+                                          <label className="flex flex-col gap-1 text-xs text-gray-600 dark:text-text-secondary">
+                                            <span>Max Length</span>
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              aria-label="Max length"
+                                              value={question.validation?.maxLength ?? ''}
+                                              onChange={(e) => {
+                                                const raw = e.target.value;
+                                                const nextValidation = {
+                                                  ...(question.validation || {}),
+                                                  maxLength: raw === '' ? undefined : Number(raw)
+                                                };
+                                                handleDebouncedQuestionUpdate(question._id, {
+                                                  validation: nextValidation
+                                                });
+                                              }}
+                                              onBlur={() => flushQuestionUpdate(question._id)}
+                                              placeholder="No max"
+                                              className="px-2.5 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none theme-transition"
+                                            />
+                                          </label>
+                                          {['short_text', 'long_text'].includes(question.type) && (
+                                            <label className="flex flex-col gap-1 text-xs text-gray-600 dark:text-text-secondary">
+                                              <span>Pattern (Regex)</span>
+                                              <input
+                                                type="text"
+                                                aria-label="Pattern regex"
+                                                value={question.validation?.pattern ?? ''}
+                                                onChange={(e) => {
+                                                  const raw = e.target.value;
+                                                  const nextValidation = {
+                                                    ...(question.validation || {}),
+                                                    pattern: raw === '' ? undefined : raw
+                                                  };
+                                                  handleDebouncedQuestionUpdate(question._id, {
+                                                    validation: nextValidation
+                                                  });
+                                                }}
+                                                onBlur={() => flushQuestionUpdate(question._id)}
+                                                placeholder="e.g. ^[A-Za-z0-9]+$"
+                                                className="px-2.5 py-1.5 rounded text-sm border border-gray-200 dark:border-border-default bg-white dark:bg-surface-primary focus:outline-none theme-transition"
+                                              />
+                                            </label>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1272,17 +2040,31 @@ const FormBuilder = () => {
 
             {/* Add Question Button */}
             <button
+              type="button"
               onClick={() => handleAddQuestion()}
-              className="w-full border-2 border-dashed border-gray-300 dark:border-border-default rounded-2xl p-6 hover:bg-gray-50 dark:hover:bg-surface-hover hover:border-gray-400 dark:hover:border-border-strong transition-all duration-200 mt-6 text-gray-600 dark:text-text-secondary font-medium flex items-center justify-center gap-2"
+              disabled={addingQuestion}
+              className="w-full border-2 border-dashed border-gray-300 dark:border-border-default rounded-2xl p-6 hover:bg-gray-50 dark:hover:bg-surface-hover hover:border-gray-400 dark:hover:border-border-strong transition-all duration-200 mt-6 text-gray-600 dark:text-text-secondary font-medium flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <FiPlus className="w-5 h-5" /> Add Question
             </button>
 
             {/* AI Suggest Modal */}
             {showAIModal && (
-              <div className="glass-backdrop overflow-y-auto">
-                <div className="glass-panel max-w-2xl my-8">
-                  <h2 className="text-2xl font-bold mb-4">AI Question Generation</h2>
+              <div
+                className="glass-backdrop overflow-y-auto"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="ai-modal-title"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !aiLoading) {
+                    setShowAIModal(false);
+                  }
+                }}
+              >
+                <div ref={aiModalPanelRef} tabIndex={-1} className="glass-panel max-w-2xl my-8">
+                  <h2 id="ai-modal-title" className="text-2xl font-bold mb-4">
+                    AI Question Generation
+                  </h2>
                   <p className="opacity-70 mb-4">
                     Enter a topic and AI will suggest relevant questions for your form.
                   </p>
@@ -1290,6 +2072,7 @@ const FormBuilder = () => {
                   {!proposedQuestions.length ? (
                     <>
                       <input
+                        ref={aiTopicInputRef}
                         type="text"
                         value={aiTopic}
                         onChange={(e) => setAiTopic(e.target.value)}
@@ -1362,9 +2145,23 @@ const FormBuilder = () => {
 
             {/* Improve Wording Modal */}
             {showImproveModal && (
-              <div className="glass-backdrop">
-                <div className="glass-panel">
-                  <h2 className="text-2xl font-bold mb-4">AI Writing Improvement</h2>
+              <div
+                className="glass-backdrop"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="improve-modal-title"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !aiLoading) {
+                    setShowImproveModal(false);
+                    setImproveTarget(null);
+                    setImprovements(null);
+                  }
+                }}
+              >
+                <div ref={improveModalPanelRef} tabIndex={-1} className="glass-panel">
+                  <h2 id="improve-modal-title" className="text-2xl font-bold mb-4">
+                    AI Writing Improvement
+                  </h2>
 
                   {aiLoading ? (
                     <div className="py-8">
@@ -1404,9 +2201,25 @@ const FormBuilder = () => {
 
             {/* Consultant Modal */}
             {showConsultantModal && (
-              <div className="glass-backdrop overflow-y-auto">
-                <div className="glass-panel max-w-2xl my-8">
-                  <h2 className="text-2xl font-bold mb-4">Form Consultant</h2>
+              <div
+                className="glass-backdrop overflow-y-auto"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="consultant-modal-title"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !aiLoading) {
+                    setShowConsultantModal(false);
+                  }
+                }}
+              >
+                <div
+                  ref={consultantModalPanelRef}
+                  tabIndex={-1}
+                  className="glass-panel max-w-2xl my-8"
+                >
+                  <h2 id="consultant-modal-title" className="text-2xl font-bold mb-4">
+                    Form Consultant
+                  </h2>
 
                   {aiLoading ? (
                     <div className="py-8">
@@ -1463,6 +2276,15 @@ const FormBuilder = () => {
             )}
           </>
         )}
+        <ConfirmDialog
+          isOpen={Boolean(pendingDeleteQuestionId)}
+          title="Delete Question"
+          description="Delete this question?"
+          confirmLabel="Delete"
+          isLoading={deletingQuestion}
+          onConfirm={confirmDeleteQuestion}
+          onCancel={() => !deletingQuestion && setPendingDeleteQuestionId(null)}
+        />
       </div>
     </div>
   );

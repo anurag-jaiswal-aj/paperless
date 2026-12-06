@@ -35,7 +35,11 @@ class MockCoordinator {
 
   settleTask(token, expectedState, reason) {
     this.settleCalls.push({ token, expectedState, reason });
-    if (this.settleReturnValue && token._task && typeof token._task.transitionToTerminal === 'function') {
+    if (
+      this.settleReturnValue &&
+      token._task &&
+      typeof token._task.transitionToTerminal === 'function'
+    ) {
       try {
         token._task.transitionToTerminal(reason);
       } catch {

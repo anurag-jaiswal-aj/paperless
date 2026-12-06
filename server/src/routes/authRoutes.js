@@ -11,20 +11,19 @@ import {
 import { withMutationScope } from '../middleware/quiescenceGate.js';
 import { protect } from '../middleware/authMiddleware.js';
 
-// Rate Limiting (we'll implement this properly later, but importing express-rate-limit if needed)
-// Actually the instructions say "Add rate limiting using an established Express-compatible solution".
-import rateLimit from 'express-rate-limit';
+import { createRateLimiter } from '../middleware/rateLimitPolicy.js';
 
-export const authLimiter = rateLimit({
+export const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'test' ? 1000 : 100, // Limit each IP to 100 requests per windowMs (elevated in test suite)
-  message: { success: false, message: 'Too many requests from this IP, please try again later.' }
+  max: 100,
+  testMax: 1000,
+  message: 'Too many requests from this IP, please try again later.'
 });
 
-export const passwordLimiter = rateLimit({
+export const passwordLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000, // 1 hour
   max: 10,
-  message: { success: false, message: 'Too many password reset attempts, please try again later.' }
+  message: 'Too many password reset attempts, please try again later.'
 });
 
 const router = express.Router();

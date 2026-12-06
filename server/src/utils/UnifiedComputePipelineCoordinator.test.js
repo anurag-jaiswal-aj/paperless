@@ -276,7 +276,9 @@ describe('UnifiedComputePipelineCoordinator (Stage 2.2 Phase 1 Architecture)', (
       // Pass foreignToken to our coordinator
       expect(coordinator.handoffPendingToQueued(foreignToken)).toBe(false);
       expect(coordinator.handoffPendingToActive(foreignToken)).toBe(false);
-      expect(coordinator.settleTask(foreignToken, TaskState.ADMITTED_LOOKUP, 'TERMINAL')).toBe(false);
+      expect(coordinator.settleTask(foreignToken, TaskState.ADMITTED_LOOKUP, 'TERMINAL')).toBe(
+        false
+      );
 
       // Coordinator internal state must be completely untouched
       const snap = coordinator.getSnapshot();

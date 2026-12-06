@@ -1,5 +1,5 @@
 import express from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { createRateLimiter, ipKey, userOrIpKey } from '../middleware/rateLimitPolicy.js';
 import {
   getForms,
   getForm,
@@ -9,146 +9,105 @@ import {
   addQuestion,
   updateQuestion,
   deleteQuestion,
-  reorderQuestions
+  reorderQuestions,
+  duplicateForm,
+  updateFormSettings
 } from '../controllers/formController.js';
 import { withMutationScope } from '../middleware/quiescenceGate.js';
 import { protect, optionalAuth } from '../middleware/authMiddleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import webhookRoutes from './webhookRoutes.js';
 
 const router = express.Router();
 
-export const getFormRateLimitKey = (req) =>
-  req?.user?._id?.toString() || req?.user?.id || (req?.ip ? ipKeyGenerator(req.ip) : 'unknown');
+export const getFormRateLimitKey = userOrIpKey;
 
-export const formCreationLimiter = rateLimit({
+export const formCreationLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.FORM_CREATION_RATE_LIMIT, 10) || 50,
+  max: 50,
+  envVar: 'FORM_CREATION_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many forms created, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many forms created, please try again later.'
 });
 
-export const formDeletionLimiter = rateLimit({
+export const formDeletionLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.FORM_DELETION_RATE_LIMIT, 10) || 30,
+  max: 30,
+  envVar: 'FORM_DELETION_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many form deletion requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many form deletion requests, please try again later.'
 });
 
-export const formMutationLimiter = rateLimit({
+export const formMutationLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.FORM_MUTATION_RATE_LIMIT, 10) || 300,
+  max: 300,
+  envVar: 'FORM_MUTATION_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many form update operations, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many form update operations, please try again later.'
 });
 
-export const publicFormFetchLimiter = rateLimit({
+export const publicFormFetchLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.PUBLIC_FORM_FETCH_RATE_LIMIT, 10) || 120,
-  keyGenerator: (req) => (req?.ip ? ipKeyGenerator(req.ip) : 'unknown'),
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many form view requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  max: 120,
+  envVar: 'PUBLIC_FORM_FETCH_RATE_LIMIT',
+  testMax: 10000,
+  keyGenerator: ipKey,
+  message: 'Too many form view requests, please try again later.'
 });
 
-export const userFormReadLimiter = rateLimit({
+export const userFormReadLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max:
-    process.env.NODE_ENV === 'test'
-      ? 10000
-      : parseInt(process.env.USER_FORM_READ_RATE_LIMIT, 10) || 120,
+  max: 120,
+  envVar: 'USER_FORM_READ_RATE_LIMIT',
+  testMax: 10000,
   keyGenerator: getFormRateLimitKey,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    const retryAfterHeader = res.getHeader('Retry-After');
-    const retryAfter = retryAfterHeader
-      ? parseInt(retryAfterHeader, 10)
-      : Math.ceil(options.windowMs / 1000);
-    const requestId = req?.id || req?.requestId;
-    res.status(429).json({
-      success: false,
-      message: 'Too many form listing requests, please try again later.',
-      retryAfter,
-      ...(requestId ? { requestId } : {})
-    });
-  }
+  message: 'Too many form listing requests, please try again later.'
 });
 
 // Form routes
 router.get('/', protect, userFormReadLimiter, getForms);
 router.post('/', protect, formCreationLimiter, withMutationScope(createForm));
+router.post(
+  '/:id/duplicate',
+  protect,
+  validateObjectId('id'),
+  formCreationLimiter,
+  withMutationScope(duplicateForm)
+);
 router.get('/:id', validateObjectId('id'), publicFormFetchLimiter, optionalAuth, getForm);
-router.put('/:id', protect, validateObjectId('id'), formMutationLimiter, withMutationScope(updateForm));
-router.delete('/:id', protect, validateObjectId('id'), formDeletionLimiter, withMutationScope(deleteForm));
+router.put(
+  '/:id',
+  protect,
+  validateObjectId('id'),
+  formMutationLimiter,
+  withMutationScope(updateForm)
+);
+router.put(
+  '/:id/settings',
+  protect,
+  validateObjectId('id'),
+  formMutationLimiter,
+  withMutationScope(updateFormSettings)
+);
+router.delete(
+  '/:id',
+  protect,
+  validateObjectId('id'),
+  formDeletionLimiter,
+  withMutationScope(deleteForm)
+);
 
 // Question routes
-router.post('/:id/questions', protect, validateObjectId('id'), formMutationLimiter, withMutationScope(addQuestion));
+router.post(
+  '/:id/questions',
+  protect,
+  validateObjectId('id'),
+  formMutationLimiter,
+  withMutationScope(addQuestion)
+);
 router.put(
   '/:formId/questions/reorder',
   protect,
@@ -170,5 +129,7 @@ router.delete(
   formMutationLimiter,
   withMutationScope(deleteQuestion)
 );
+
+router.use('/:formId/webhooks', webhookRoutes);
 
 export default router;

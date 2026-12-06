@@ -3,7 +3,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import FormBuilder from './FormBuilder';
+import FormBuilder, { toLocalDateTimeInputValue, fromLocalDateTimeInputValue } from './FormBuilder';
+import { ToastProvider } from '../context/ToastContext';
 import { Provider } from 'react-redux';
 import { BrowserRouter } from 'react-router-dom';
 import api from '../utils/api';
@@ -166,9 +167,11 @@ describe('FormBuilder Phase 6 AI Features', () => {
   const renderComponent = () => {
     return render(
       <Provider store={store}>
-        <BrowserRouter>
-          <FormBuilder />
-        </BrowserRouter>
+        <ToastProvider durationMs={0}>
+          <BrowserRouter>
+            <FormBuilder />
+          </BrowserRouter>
+        </ToastProvider>
       </Provider>
     );
   };
@@ -409,7 +412,7 @@ describe('FormBuilder Phase 6 AI Features', () => {
     });
 
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith('Database failure');
+      expect(screen.getByText('Database failure')).toBeTruthy();
       expect(screen.getByText('Draft')).toBeTruthy();
     });
 
@@ -597,9 +600,11 @@ describe('FormBuilder Persistence, Debouncing, and Race Condition Hardening', ()
   const renderComponent = () => {
     return render(
       <Provider store={store}>
-        <BrowserRouter>
-          <FormBuilder />
-        </BrowserRouter>
+        <ToastProvider durationMs={0}>
+          <BrowserRouter>
+            <FormBuilder />
+          </BrowserRouter>
+        </ToastProvider>
       </Provider>
     );
   };
@@ -766,7 +771,7 @@ describe('FormBuilder Persistence, Debouncing, and Race Condition Hardening', ()
 
     // Wait for debounce and rejection
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith('Database connection failed');
+      expect(screen.getByText('Database connection failed')).toBeTruthy();
     });
 
     // Client state is NOT discarded
@@ -805,6 +810,7 @@ describe('FormBuilder Persistence, Debouncing, and Race Condition Hardening', ()
       .getAllByRole('button')
       .filter((btn) => btn.querySelector('svg') && btn.className.includes('text-red-600'));
     fireEvent.click(deleteButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
       expect(api.delete).toHaveBeenCalledWith('/api/forms/123/questions/q1');
@@ -1048,9 +1054,11 @@ describe('FormBuilder Persistence Hardening, Blur Flushing, Retry, and Concurren
   const renderComponent = () => {
     return render(
       <Provider store={store}>
-        <BrowserRouter>
-          <FormBuilder />
-        </BrowserRouter>
+        <ToastProvider durationMs={0}>
+          <BrowserRouter>
+            <FormBuilder />
+          </BrowserRouter>
+        </ToastProvider>
       </Provider>
     );
   };
@@ -1729,6 +1737,199 @@ describe('FormBuilder Persistence Hardening, Blur Flushing, Retry, and Concurren
           '/api/forms/123',
           expect.objectContaining({ title: 'Unmounted Title Edit', version: 2 })
         );
+      });
+    });
+  });
+
+  describe('M6: Question Validation Rules UI', () => {
+    it('renders minLength, maxLength, and pattern inputs for short_text and persists updates on blur', async () => {
+      api.put.mockResolvedValue({ data: { success: true, data: { _id: 'q1' } } });
+
+      renderComponent();
+
+      const minLengthInput = screen.getByLabelText('Min length');
+      const maxLengthInput = screen.getByLabelText('Max length');
+      const patternInput = screen.getByLabelText('Pattern regex');
+
+      fireEvent.change(minLengthInput, { target: { value: '3' } });
+      fireEvent.blur(minLengthInput);
+
+      await waitFor(() => {
+        expect(api.put).toHaveBeenCalledWith(
+          '/api/forms/123/questions/q1',
+          expect.objectContaining({ validation: { minLength: 3 } })
+        );
+      });
+
+      fireEvent.change(maxLengthInput, { target: { value: '20' } });
+      fireEvent.blur(maxLengthInput);
+
+      await waitFor(() => {
+        expect(api.put).toHaveBeenCalledWith(
+          '/api/forms/123/questions/q1',
+          expect.objectContaining({
+            validation: expect.objectContaining({ maxLength: 20 })
+          })
+        );
+      });
+
+      fireEvent.change(patternInput, { target: { value: '^[A-Z]+$' } });
+      fireEvent.blur(patternInput);
+
+      await waitFor(() => {
+        expect(api.put).toHaveBeenCalledWith(
+          '/api/forms/123/questions/q1',
+          expect.objectContaining({
+            validation: expect.objectContaining({ pattern: '^[A-Z]+$' })
+          })
+        );
+      });
+    });
+
+    it('renders min and max inputs for number questions', async () => {
+      api.get.mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            _id: '123',
+            title: 'Test Form',
+            status: 'draft',
+            version: 1,
+            questions: [
+              {
+                _id: 'q_num',
+                type: 'number',
+                label: 'Quantity',
+                required: false,
+                options: [],
+                validation: { min: 1, max: 10 }
+              }
+            ]
+          }
+        }
+      });
+
+      renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Min value').value).toBe('1');
+        expect(screen.getByLabelText('Max value').value).toBe('10');
+      });
+    });
+  });
+
+  describe('M13: Form Settings Panel & Action Bar', () => {
+    it('renders action bar, opens Settings panel, validates maxResponses, and saves settings', async () => {
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Settings/i })).toBeTruthy();
+      });
+
+      expect(screen.getByRole('button', { name: /Preview/i })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Copy Link/i })).toBeTruthy();
+      expect(screen.getByRole('link', { name: /Responses/i })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: /Settings/i }));
+      await waitFor(() => {
+        expect(screen.getByLabelText('Confirmation Title')).toBeTruthy();
+      });
+
+      fireEvent.change(screen.getByLabelText('Confirmation Title'), {
+        target: { value: 'Custom Title' }
+      });
+      fireEvent.change(screen.getByLabelText(/Maximum Responses/i), {
+        target: { value: '50' }
+      });
+
+      api.put.mockResolvedValueOnce({
+        data: { success: true, data: { version: 1 } }
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
+      await waitFor(() => {
+        expect(api.put).toHaveBeenCalledWith(
+          expect.stringMatching(/\/api\/forms\/.*\/settings$/),
+          expect.objectContaining({
+            confirmationTitle: 'Custom Title',
+            maxResponses: 50
+          })
+        );
+      });
+    });
+
+    it('M13.1: converts datetime-local values consistently between local wall-clock and ISO instants', () => {
+      // Empty and invalid values
+      expect(toLocalDateTimeInputValue('')).toBe('');
+      expect(toLocalDateTimeInputValue(null)).toBe('');
+      expect(toLocalDateTimeInputValue('not-a-date')).toBe('');
+      expect(fromLocalDateTimeInputValue('')).toBeNull();
+      expect(fromLocalDateTimeInputValue('   ')).toBeNull();
+      expect(fromLocalDateTimeInputValue('invalid')).toBeNull();
+
+      // Round-trip: local input -> ISO instant -> local input
+      const localInput = '2026-11-15T14:30';
+      const iso = fromLocalDateTimeInputValue(localInput);
+      expect(iso).toBe(new Date(localInput).toISOString());
+      expect(toLocalDateTimeInputValue(iso)).toBe(localInput);
+    });
+  });
+
+  describe('M25: Double-Submit Guards, Modal Accessibility & Input Labels', () => {
+    it('prevents duplicate question creation, exposes accessible labels, and handles AI modal Escape & consultant error close', async () => {
+      let resolveAdd;
+      api.post.mockImplementation((url) => {
+        if (url === '/api/forms/123/questions') {
+          return new Promise((resolve) => {
+            resolveAdd = resolve;
+          });
+        }
+        if (url.includes('/api/ai/consult')) {
+          return Promise.reject(new Error('AI unavailable'));
+        }
+        return Promise.resolve({ data: { success: true, data: {} } });
+      });
+
+      renderComponent();
+      await waitFor(() => {
+        expect(screen.getByLabelText('Form title')).toBeTruthy();
+        expect(screen.getByLabelText('Form description')).toBeTruthy();
+        expect(screen.getByLabelText('Question 1 text')).toBeTruthy();
+        expect(screen.getByLabelText('Delete question 1')).toBeTruthy();
+      });
+
+      const addBtn = screen.getByRole('button', { name: /Add Question/i });
+      fireEvent.click(addBtn);
+      fireEvent.click(addBtn);
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledTimes(1);
+        expect(addBtn.disabled).toBe(true);
+      });
+
+      resolveAdd({
+        data: {
+          success: true,
+          data: { _id: 'q2', type: 'short_text', label: 'New Question', required: false, order: 1 }
+        }
+      });
+
+      await waitFor(() => {
+        expect(addBtn.disabled).toBe(false);
+      });
+
+      // AI Suggest modal dialog semantics & Escape close
+      fireEvent.click(screen.getByRole('button', { name: /AI Suggest/i }));
+      const aiDialog = await screen.findByRole('dialog');
+      expect(aiDialog.getAttribute('aria-modal')).toBe('true');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // Consultant error closes modal cleanly
+      fireEvent.click(screen.getByRole('button', { name: /Form Consultant/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
       });
     });
   });

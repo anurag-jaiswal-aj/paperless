@@ -72,50 +72,53 @@ const ResetPassword = () => {
               </div>
             )}
 
-          <div>
-            <label htmlFor="password" className="block mb-2 font-medium">
-              New Password
-            </label>
-            <input
-              type="password"
-              id="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-              className="input"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label htmlFor="password" className="block mb-2 font-medium">
+                New Password
+              </label>
+              <input
+                type="password"
+                id="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                className="input"
+                placeholder="••••••••"
+              />
+            </div>
 
-          <div>
-            <label htmlFor="confirmPassword" className="block mb-2 font-medium">
-              Confirm New Password
-            </label>
-            <input
-              type="password"
-              id="confirmPassword"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-              minLength={6}
-              className="input"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label htmlFor="confirmPassword" className="block mb-2 font-medium">
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                id="confirmPassword"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                minLength={6}
+                className="input"
+                placeholder="••••••••"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading || !!success}
-            className="btn btn-lg w-full btn-primary mt-2"
-          >
-            {loading ? 'Resetting...' : 'Reset Password'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={loading || !!success}
+              className="btn btn-lg w-full btn-primary mt-2"
+            >
+              {loading ? 'Resetting...' : 'Reset Password'}
+            </button>
+          </form>
         </div>
 
         <p className="text-center mt-8 opacity-70">
-          <Link to="/login" className="font-semibold text-gray-900 dark:text-text-primary hover:underline">
+          <Link
+            to="/login"
+            className="font-semibold text-gray-900 dark:text-text-primary hover:underline"
+          >
             Back to login
           </Link>
         </p>

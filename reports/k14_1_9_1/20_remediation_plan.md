@@ -1,0 +1,6 @@
+# Consolidated Remediation Plan (Next Phase)
+
+1. **Fix F-02 (Standalone CLI Transaction Fencing):** Use a dedicated `mongoose.connection.startSession()` + `session.withTransaction(..., { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } })` in `storageJournalRetentionMigrationService.js` fenced by `StorageJournalMigrationLease` (`ownerId` + `fenceEpoch`) rather than `InstanceLeaseService` (`assertInstanceLeader`), so standalone CLI execution works in `production`/`staging`.
+2. **Fix F-01 (`TTLMonitor` Race & Ghost `VERIFIED`):** Check `matchedCount` on `StorageJournal.updateOne` inside the transaction; if `0` (deleted by `TTLMonitor` before tx), mark ledger `REQUIRES_RECONCILIATION` / `FAILED` instead of `VERIFIED`, and verify `StorageJournal.countDocuments({ _id: { $in: batchIds }, status: 'COMMITTED', vacuumAt: null }) === batch.length`. Prioritize `{ vacuumAt: 1, _id: 1 }` or expired-first.
+3. **Fix F-03 (Atomic `VERIFIED`):** Mark ledger `VERIFIED` inside the same transaction or handle `LEDGER_RECORDED` reconciliation on resume.
+4. **Fix F-04 (Tests):** Add `Promise.all` concurrent lease race, expired-lease takeover, and `matchedCount: 0` `TTLMonitor`-deletion simulation tests.

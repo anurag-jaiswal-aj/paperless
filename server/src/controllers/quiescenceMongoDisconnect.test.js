@@ -156,7 +156,7 @@ describe('Phase 4.4 Workstream 2D.1C: MongoDB Disconnect & Fail-Closed Guard Tes
       expect(mongoose.connection.readyState).toBe(0);
 
       // Step 2 check: shouldPauseWorker() must fail closed to true in production
-      if (await context.shouldPause() && await shouldPauseWorker()) {
+      if ((await context.shouldPause()) && (await shouldPauseWorker())) {
         haltedCleanly = true;
         return { halted: true, stepsDone: completedSteps };
       }

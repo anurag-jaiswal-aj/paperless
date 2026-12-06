@@ -253,16 +253,26 @@ describe('AI Controller (Phase 6)', () => {
 
   describe('Phase 7: Response Intelligence', () => {
     describe('buildSafeResponseDataset', () => {
-      it('safely ignores invalid date filters and clamps minimum maxResponses', async () => {
+      it('rejects invalid date filters with 400 and clamps minimum maxResponses', async () => {
         const form = { _id: FORM_1_ID, title: 'Survey' };
+        await expect(
+          buildSafeResponseDataset(form, {
+            startDate: 'not-a-date',
+            endDate: 'also-invalid',
+            maxResponses: -5
+          })
+        ).rejects.toThrow('Invalid startDate parameter');
+
+        // Clamps minimum maxResponses with valid or absent dates
         const result = await buildSafeResponseDataset(form, {
-          startDate: 'not-a-date',
-          endDate: 'also-invalid',
           maxResponses: -5
         });
 
         expect(result.total).toBe(1);
-        expect(Response.find).toHaveBeenCalledWith({ formId: FORM_1_ID });
+        expect(Response.find).toHaveBeenCalledWith({
+          formId: FORM_1_ID,
+          commitStatus: { $ne: 'pending' }
+        });
 
         const mockSort =
           Response.find.mock.results[Response.find.mock.results.length - 1].value.sort;
@@ -281,8 +291,8 @@ describe('AI Controller (Phase 6)', () => {
         expect(result.total).toBe(1);
         const lastCall = Response.find.mock.calls[Response.find.mock.calls.length - 1][0];
         expect(lastCall.formId).toBe(FORM_1_ID);
-        expect(lastCall.createdAt.$gte).toEqual(new Date('2026-01-01'));
-        expect(lastCall.createdAt.$lte).toEqual(new Date('2026-01-31'));
+        expect(lastCall.createdAt.$gte).toEqual(new Date(Date.UTC(2026, 0, 1)));
+        expect(lastCall.createdAt.$lt).toEqual(new Date(Date.UTC(2026, 1, 1)));
 
         const mockSort =
           Response.find.mock.results[Response.find.mock.results.length - 1].value.sort;
@@ -372,9 +382,7 @@ describe('AI Controller (Phase 6)', () => {
         });
 
         AIService.categorizeResponses.mockResolvedValueOnce({
-          categories: [
-            { name: 'Feature Requests', responseIndexes: [0, 15, 99] }
-          ],
+          categories: [{ name: 'Feature Requests', responseIndexes: [0, 15, 99] }],
           uncategorizedResponseIndexes: [24, 100]
         });
 
@@ -705,6 +713,135 @@ describe('AI Controller (Phase 6)', () => {
       expect(res.status).toBe(500);
       expect(res.body.success).toBe(false);
       expect(res.body.message).toBeDefined();
+    });
+  });
+
+  describe('M10: AI Insights Date-Range Consistency and Input Validation', () => {
+    it('applies shared UTC date range to summary, themes, and categorize query', async () => {
+      AIService.summarizeResponses.mockResolvedValueOnce({
+        overview: 'Summary',
+        keyInsights: [],
+        caveats: []
+      });
+
+      const res = await request(app).post(
+        `/api/ai/responses/summary/${FORM_1_ID}?startDate=2026-05-01&endDate=2026-05-31`
+      );
+
+      expect(res.status).toBe(200);
+      const findCall = Response.find.mock.calls[Response.find.mock.calls.length - 1][0];
+      expect(findCall.formId).toBe('507f1f77bcf86cd799439011');
+      expect(findCall.commitStatus).toEqual({ $ne: 'pending' });
+      expect(findCall.createdAt.$gte).toEqual(new Date(Date.UTC(2026, 4, 1)));
+      expect(findCall.createdAt.$lt).toEqual(new Date(Date.UTC(2026, 5, 1))); // half-open next day
+    });
+
+    it('rejects invalid calendar dates with 400', async () => {
+      const res = await request(app).post(
+        `/api/ai/responses/summary/${FORM_1_ID}?startDate=2026-02-30`
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('Invalid startDate');
+    });
+
+    it('rejects reversed date range with 400', async () => {
+      const res = await request(app).post(
+        `/api/ai/responses/themes/${FORM_1_ID}?startDate=2026-06-01&endDate=2026-05-01`
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('startDate cannot be after endDate');
+    });
+
+    it('rejects non-string date query parameters (arrays, objects, numbers) with 400', async () => {
+      // Array parameter (e.g. ?startDate=2026-05-01&startDate=2026-05-02)
+      let res = await request(app).post(
+        `/api/ai/responses/summary/${FORM_1_ID}?startDate=2026-05-01&startDate=2026-05-02`
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('must be a string');
+
+      // Object parameter (e.g. ?startDate[$gt]=2026-05-01)
+      res = await request(app).post(
+        `/api/ai/responses/themes/${FORM_1_ID}?startDate[gt]=2026-05-01`
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('must be a string');
+
+      // Non-string in body
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ startDate: 12345 });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('must be a string');
+    });
+
+    it('validates allowedCategories rejecting non-arrays, empty arrays, non-strings, whitespace, oversized, and duplicates', async () => {
+      // 1. Non-array
+      let res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: 'Not an array' });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('must be an array');
+
+      // 2. Empty array
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: [] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('cannot be empty');
+
+      // 3. More than 15 items
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: Array.from({ length: 16 }, (_, i) => `Cat ${i}`) });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('cannot contain more than 15');
+
+      // 4. Non-string entry
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: ['Valid', 123] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('must be a string');
+
+      // 5. Empty / whitespace string
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: ['Valid', '   '] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('cannot be empty or whitespace only');
+
+      // 6. Oversized entry (> 50 chars)
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: ['Valid', 'A'.repeat(51)] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('cannot exceed 50 characters');
+
+      // 7. Duplicate entries (case-insensitive)
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: ['Support', 'Billing', 'support'] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('Duplicate categories are not allowed');
+
+      // Ensure AIService was never called for any of the above invalid requests
+      expect(AIService.categorizeResponses).not.toHaveBeenCalled();
+
+      // 8. Valid allowedCategories passes sanitized categories
+      AIService.categorizeResponses.mockResolvedValueOnce({
+        categories: [{ name: 'Support', responseIndexes: [0] }],
+        uncategorizedResponseIndexes: []
+      });
+      res = await request(app)
+        .post(`/api/ai/responses/categorize/${FORM_1_ID}`)
+        .send({ allowedCategories: ['  Support  ', 'Billing'] });
+      expect(res.status).toBe(200);
+      expect(AIService.categorizeResponses).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowedCategories: ['Support', 'Billing']
+        })
+      );
     });
   });
 });

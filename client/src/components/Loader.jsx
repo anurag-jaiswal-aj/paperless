@@ -6,8 +6,12 @@ const Loader = ({ size = 'md' }) => {
   };
 
   return (
-    <div className="flex justify-center items-center p-4">
-      <div className={`${sizes[size]} border-4 border-current border-t-transparent rounded-full animate-spin`}></div>
+    <div role="status" aria-live="polite" className="flex justify-center items-center p-4">
+      <div
+        className={`${sizes[size]} border-4 border-current border-t-transparent rounded-full animate-spin`}
+        aria-hidden="true"
+      ></div>
+      <span className="sr-only">Loading...</span>
     </div>
   );
 };

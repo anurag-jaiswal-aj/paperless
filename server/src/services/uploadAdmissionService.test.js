@@ -277,10 +277,7 @@ describe('UploadAdmissionService Unit & Integration Battery', () => {
       const p2 = await admission.acquire();
       const p3 = await admission.acquire();
 
-      const queuedWaiters = [
-        admission.acquire(),
-        admission.acquire()
-      ];
+      const queuedWaiters = [admission.acquire(), admission.acquire()];
 
       expect(admission.queuedWaiters).toBe(2);
 
@@ -318,9 +315,14 @@ describe('UploadAdmissionService Unit & Integration Battery', () => {
       const initialReleases = uploadAdmissionService.totalReleases;
 
       const dummyStream = Readable.from([Buffer.from('test pdf content')]);
-      const res = await storageService.uploadFile(dummyStream, 'forms/test/responses/file.pdf', 'application/pdf', {
-        journal: false
-      });
+      const res = await storageService.uploadFile(
+        dummyStream,
+        'forms/test/responses/file.pdf',
+        'application/pdf',
+        {
+          journal: false
+        }
+      );
 
       expect(res).toBe('forms/test/responses/file.pdf');
       expect(uploadAdmissionService.totalAcquisitions).toBe(initialAcquisitions + 1);
@@ -342,10 +344,15 @@ describe('UploadAdmissionService Unit & Integration Battery', () => {
       const acquisitionsBefore = uploadAdmissionService.totalAcquisitions;
 
       const dummyStream = Readable.from([Buffer.from('test pdf content 2')]);
-      const res = await storageService.uploadFile(dummyStream, 'forms/test/responses/file2.pdf', 'application/pdf', {
-        journal: false,
-        admissionPermit: callerPermit
-      });
+      const res = await storageService.uploadFile(
+        dummyStream,
+        'forms/test/responses/file2.pdf',
+        'application/pdf',
+        {
+          journal: false,
+          admissionPermit: callerPermit
+        }
+      );
 
       expect(res).toBe('forms/test/responses/file2.pdf');
       // Must NOT have acquired a second permit!
@@ -412,7 +419,17 @@ describe('UploadAdmissionService Unit & Integration Battery', () => {
         process.env.UPLOAD_ADMISSION_MAX_QUEUE_SIZE = '0';
         expect(new UploadAdmissionService().maxQueue).toBe(0);
 
-        const invalidValues = ['51', '500', '999999999999999999999', '-1', '5.5', '10abc', 'abc', '', '   '];
+        const invalidValues = [
+          '51',
+          '500',
+          '999999999999999999999',
+          '-1',
+          '5.5',
+          '10abc',
+          'abc',
+          '',
+          '   '
+        ];
         for (const badVal of invalidValues) {
           process.env.UPLOAD_ADMISSION_MAX_QUEUE_SIZE = badVal;
           expect(() => new UploadAdmissionService()).toThrow();
@@ -441,7 +458,18 @@ describe('UploadAdmissionService Unit & Integration Battery', () => {
         process.env.UPLOAD_ADMISSION_MAX_CONCURRENT = '10';
         expect(new UploadAdmissionService().maxActive).toBe(10);
 
-        const invalidValues = ['11', '50', '999999999999999999999', '0', '-1', '5.5', '10abc', 'abc', '', '   '];
+        const invalidValues = [
+          '11',
+          '50',
+          '999999999999999999999',
+          '0',
+          '-1',
+          '5.5',
+          '10abc',
+          'abc',
+          '',
+          '   '
+        ];
         for (const badVal of invalidValues) {
           process.env.UPLOAD_ADMISSION_MAX_CONCURRENT = badVal;
           expect(() => new UploadAdmissionService()).toThrow();
