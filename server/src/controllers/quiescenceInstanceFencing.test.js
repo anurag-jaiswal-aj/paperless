@@ -83,7 +83,7 @@ describe('Phase 4.4 Workstream 2D.1D: Instance Fencing & Partition Tolerance Tes
     expect(instanceLeaseService.isInstanceLeaseValid()).toBe(true);
 
     // 2. Simulate local deadline expiration (as happens during sleep/freeze)
-    instanceLeaseService.setLocalLeaseDeadlineForTesting(performance.now() - 1000);
+    instanceLeaseService.setLocalLeaseDeadlineForTesting(Math.max(1, performance.now() - 1000));
 
     // Lease is now locally expired/invalid
     expect(instanceLeaseService.isInstanceLeaseValid()).toBe(false);

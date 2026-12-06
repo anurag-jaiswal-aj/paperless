@@ -76,6 +76,7 @@ jobs:
           npm ci
           npm ci --prefix client
           npm ci --prefix server
+          npm ci --prefix backup
 
       - name: Run frontend tests
         run: npm run test:client
