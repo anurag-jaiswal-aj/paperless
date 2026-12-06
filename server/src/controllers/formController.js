@@ -3301,7 +3301,9 @@ export const reorderQuestions = async (req, res, next) => {
           }
         }));
 
-        await Question.bulkWrite(bulkOps, { session, ordered: true });
+        for (const op of bulkOps) {
+          await Question.updateOne(op.updateOne.filter, op.updateOne.update, { session });
+        }
         return { statusCode: 200 };
       },
       { partitionKey: req.params.formId }

@@ -1627,8 +1627,8 @@ describe('Form Controller - Phase 2', () => {
       });
 
       const bulkWriteSpy = vi
-        .spyOn(Question, 'bulkWrite')
-        .mockRejectedValueOnce(new Error('Simulated write failure on standalone bulkWrite'));
+        .spyOn(Question, 'updateOne')
+        .mockRejectedValueOnce(new Error('Simulated write failure on standalone updateOne'));
 
       const res = await request(app)
         .put(`/api/forms/${testForm._id}/questions/reorder`)

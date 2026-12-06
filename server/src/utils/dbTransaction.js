@@ -340,7 +340,6 @@ export const withRequiredTransaction = async (operation, txOptions = {}) => {
     writeConcern: { w: 'majority' },
     readPreference: 'primary',
     maxCommitTimeMS: 10000,
-    timeoutMS: 10000,
     ...txOptions
   };
 

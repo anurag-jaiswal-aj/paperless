@@ -308,6 +308,30 @@ describe('dbTransaction utility', () => {
       mongoose.connection.client = originalClient;
     });
 
+    it('does not pass timeoutMS to session.withTransaction so client CSOT does not conflict with nested bulkWrite', async () => {
+      const mockSession = {
+        withTransaction: vi.fn(async (fn) => await fn()),
+        endSession: vi.fn(async () => {})
+      };
+      vi.spyOn(mongoose, 'startSession').mockResolvedValue(mockSession);
+      const originalClient = mongoose.connection.client;
+      mongoose.connection.client = {
+        topology: { description: { type: 'ReplicaSetWithPrimary' } }
+      };
+
+      const operation = vi.fn().mockResolvedValue('ok');
+      const result = await withRequiredTransaction(operation, { partitionKey: 'reorder-form-1' });
+
+      expect(result).toBe('ok');
+      expect(mockSession.withTransaction).toHaveBeenCalledTimes(1);
+      const txOptionsPassed = mockSession.withTransaction.mock.calls[0][1];
+      expect(txOptionsPassed.timeoutMS).toBeUndefined();
+      expect(txOptionsPassed.maxCommitTimeMS).toBe(10000);
+      expect(mockSession.endSession).toHaveBeenCalledTimes(1);
+
+      mongoose.connection.client = originalClient;
+    });
+
     it('isUnknownTransactionCommitResult correctly identifies ambiguous commit outcomes', () => {
       expect(isUnknownTransactionCommitResult(null)).toBe(false);
       expect(isUnknownTransactionCommitResult(new Error('Validation failed'))).toBe(false);
