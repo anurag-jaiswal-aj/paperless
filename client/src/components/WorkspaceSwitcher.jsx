@@ -55,7 +55,7 @@ const WorkspaceSwitcher = () => {
         value={activeWorkspaceId || ''}
         disabled={loading}
         onChange={handleChange}
-        className="px-2.5 py-1 rounded text-xs font-medium border border-gray-300 dark:border-border-default bg-white dark:bg-surface-primary text-stitch-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stitch-primary"
+        className="max-w-[110px] sm:max-w-[200px] truncate px-2 sm:px-2.5 py-1 rounded text-xs font-medium border border-gray-300 dark:border-border-default bg-white dark:bg-surface-primary text-stitch-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stitch-primary"
       >
         {workspaces.map((ws) => (
           <option key={ws.id} value={ws.id}>

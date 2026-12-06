@@ -1639,7 +1639,7 @@ const FormBuilder = () => {
                 Form Consultant
               </button>
 
-              <div className="ml-auto flex items-center gap-3">
+              <div className="ml-auto flex items-center gap-3 flex-wrap min-w-0">
                 {saveStatus === 'saving' && (
                   <span
                     className="text-sm opacity-70 flex items-center gap-1.5"
@@ -1678,7 +1678,6 @@ const FormBuilder = () => {
                     { value: 'published', label: 'Published' },
                     { value: 'closed', label: 'Closed' }
                   ]}
-                  className="max-w-[120px]"
                 />
               </div>
             </div>
