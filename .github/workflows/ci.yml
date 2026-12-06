@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ['20', '22']
+        node-version: ['22']
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -77,6 +77,14 @@ jobs:
           npm ci --prefix client
           npm ci --prefix server
           npm ci --prefix backup
+
+      - name: Install MongoDB Database Tools
+        run: |
+          curl -fsSL -o /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2404-x86_64-100.10.0.deb
+          sudo dpkg -i /tmp/mongodb-database-tools.deb
+          rm -f /tmp/mongodb-database-tools.deb
+          mongodump --version
+          mongorestore --version
 
       - name: Run frontend tests
         run: npm run test:client
